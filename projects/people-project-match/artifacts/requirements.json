@@ -1,0 +1,90 @@
+{
+  "spec_version": "v1",
+  "id": "3f7a9e2c-841d-4b8f-b0c6-5d2e1f9a8c7b",
+  "title": "NEURAL SYNC — Operator–Project Alignment Platform",
+  "problem_statement": "Organizations lose competitive advantage and experience increased attrition when developers are allocated to projects based solely on skill availability, ignoring behavioral compatibility, motivational alignment, work-style fit, and career intent. Manual or skill-only allocation produces bench risk, burnout, team mismatch, and rejected assignments. There is currently no system that (a) models developers and projects as multi-dimensional profiles, (b) generates explainable compatibility scores across behavioral and technical dimensions, (c) continuously re-optimizes allocations as project states change, or (d) predicts emerging risks such as bench exposure and burnout before they materialize. NEURAL SYNC closes this gap by providing an AI-driven, explainable, continuously re-optimizing developer–project alignment platform.",
+  "scope": {
+    "in_scope": [
+      "Developer profile ingestion and storage: structured schema capturing skills, experience, work style, motivation vector, timezone, availability, career goals, and project history",
+      "Project profile ingestion and storage: structured schema capturing required skills, team structure, workload intensity, innovation level, timezone overlap, duration, and growth opportunities",
+      "Multi-dimensional matching engine producing a composite MATCH_SCORE across five dimensions: skill similarity, work-style similarity, motivation alignment, timezone fit, and growth-path fit",
+      "Admin-configurable dimension weights exposed via an admin panel UI",
+      "Claude API integration for profile enrichment: converting raw CV text, Git activity logs, and Slack message exports into structured DeveloperProfile JSON with behavioral trait extraction",
+      "Claude API integration for match explanation generation: producing per-match structured output containing match_score, natural-language explanation, risks, and growth potential",
+      "Bench risk prediction: per-developer risk score derived from project end dates and allocation schedule, refreshed on allocation changes",
+      "Burnout detection: flagging developers when over-allocation exceeds availability thresholds or when motivation alignment falls below configurable minimum",
+      "Reallocation suggestion engine: generating internal-mobility recommendations and skill-bridge project suggestions when risk thresholds are breached",
+      "Developer-facing dashboard: recommended projects ranked by match score, match explanations, and growth path suggestions",
+      "Manager-facing dashboard: team composition health metrics, risk alerts for bench and burnout, and allocation recommendations",
+      "Admin-facing dashboard: dimension weight tuning, system override controls, and data pipeline monitoring",
+      "ETL data pipeline: ingestion connectors for HR system exports, Git repository logs, Jira/task-tracker exports, and Slack message exports",
+      "Vector storage for developer and project embeddings used in similarity scoring",
+      "Relational storage for structured profile and allocation data",
+      "GDPR-compliant data handling including encryption at rest, consent tracking, and PII deletion workflow",
+      "REST API exposing profile CRUD, match scoring, risk queries, and recommendation endpoints",
+      "MVP Phase 1 delivery as defined in section 9 of the product brief"
+    ],
+    "out_of_scope": [
+      "Payroll, compensation management, or salary benchmarking",
+      "Legal contract generation or HR legal compliance tooling beyond GDPR data-handling",
+      "Performance review or continuous performance management workflows",
+      "External talent marketplace, recruitment, or candidate sourcing",
+      "Automated termination, contract extension, or offer-letter generation",
+      "Real-time streaming integrations with Slack or Jira (batch/export ingestion only in Phase 1)",
+      "Mobile native applications (iOS / Android)",
+      "Phase 2+ features not explicitly listed in the MVP scope"
+    ]
+  },
+  "non_goals": [
+    "Replacing human judgment: the platform surfaces recommendations and explanations; final allocation decisions remain with authorized humans",
+    "Serving as a system of record for employment contracts, payroll, or legal HR obligations",
+    "Providing 100% automated zero-touch allocation without human override capability",
+    "Optimizing purely for short-term project delivery efficiency at the expense of developer career alignment",
+    "Guaranteeing placement — the system recommends, it does not mandate"
+  ],
+  "constraints": [
+    "Match request latency must be less than 500ms at the 95th percentile under production load",
+    "The platform must scale to support at least 10,000 active developer profiles without degradation of match latency SLA",
+    "All AI-generated decisions must be accompanied by a human-readable explanation; opaque black-box outputs are not acceptable",
+    "Skill-only matching (ignoring behavioral, motivation, and work-style dimensions) is explicitly prohibited — any match lacking multi-dimensional scoring is a system failure",
+    "GDPR compliance is mandatory: personal data must be encrypted at rest, processing must have a documented lawful basis, and verified PII deletion requests must be fulfilled within 72 hours",
+    "Developer recommendation rejection rate must not exceed 50% in user acceptance testing",
+    "Static allocation without periodic re-optimization is not an acceptable end state — the system must re-score and resurface recommendations when allocation or project data changes",
+    "The Claude API is the designated AI layer; no alternative LLM may be substituted without an explicit product decision",
+    "All API endpoints must be authenticated; unauthenticated access to developer PII is not permitted"
+  ],
+  "acceptance_criteria": [
+    "AC-01: POST /developers returns HTTP 201 and a valid DeveloperProfile JSON (all required schema fields present) when supplied with a complete profile payload; GET /developers/{id} returns HTTP 200 and the same record",
+    "AC-02: POST /projects returns HTTP 201 and a valid ProjectProfile JSON (all required schema fields present) when supplied with a complete profile payload; GET /projects/{id} returns HTTP 200 and the same record",
+    "AC-03: POST /matches/{developer_id}/{project_id} returns HTTP 200 with a response body containing a numeric match_score in [0.0, 1.0] that is composed of at least five sub-scores (skill_score, workstyle_score, motivation_score, timezone_score, growth_score), and the total response time is under 500ms for 95% of requests under a load of 1,000 concurrent users",
+    "AC-04: Updating a dimension weight in the admin panel and re-running the same developer–project match pair produces a different composite match_score that reflects the changed weight, verified by automated regression test",
+    "AC-05: The Claude explanation endpoint returns a structured JSON object containing the fields match_score (float), explanation (string ≥ 50 characters), risks (non-empty array of strings), and growth_potential (string) for every valid match request",
+    "AC-06: The profile enrichment endpoint accepts a plain-text CV or Git activity log as input and returns a DeveloperProfile JSON with at least work_style and motivation_vector fields populated from extracted signals, verified against a curated test fixture set with ≥ 80% field extraction accuracy",
+    "AC-07: GET /developers/{id}/bench-risk returns HTTP 200 with a numeric risk_score in [0.0, 1.0]; when the developer's current project end date is set to within 2 weeks, the returned risk_score is ≥ 0.7",
+    "AC-08: Burnout detection flags a developer (sets burnout_risk_score ≥ 0.7) when their allocated hours exceed their availability_hours field value, OR when their best-matched project motivation_score is below 0.3, verified by unit tests covering both trigger conditions",
+    "AC-09: The developer dashboard renders a ranked list of at least 5 recommended projects with visible match score and explanation text for a developer with a fully populated profile",
+    "AC-10: The manager dashboard displays a team composition health summary and raises at least one visible risk alert when any team member has a bench_risk_score ≥ 0.7 or burnout_risk_score ≥ 0.7",
+    "AC-11: Load test of 1,000 concurrent match requests completes with ≥ 99% HTTP 200 responses and p95 latency ≤ 500ms, measured by an automated load test script included in the test suite",
+    "AC-12: A GDPR deletion request for a developer record results in complete removal of all PII fields from relational and vector storage within 72 hours, confirmed by a subsequent GET /developers/{id} returning HTTP 404 and a vector-DB absence check in automated tests",
+    "AC-13: End-to-end user acceptance test with at least 20 developer–project pairs shows a recommendation rejection rate below 50%, measured by explicit accept/reject feedback collected during UAT sessions"
+  ],
+  "risks": [
+    "RISK-01 Cold-start accuracy: New developer profiles with sparse behavioral history will yield low-confidence embeddings and lower match quality until sufficient signal is accumulated; mitigation requires a minimum viable profile completeness gate before surfacing matches",
+    "RISK-02 Data quality from ingestion sources: Git, Slack, and Jira exports may be incomplete, inconsistently formatted, or privacy-redacted, degrading the accuracy of behavioral trait extraction in the enrichment pipeline",
+    "RISK-03 Claude API dependency: match explanation generation and profile enrichment are synchronously dependent on Claude API availability and latency; API outages or rate-limiting could breach the 500ms SLA or halt enrichment jobs",
+    "RISK-04 GDPR and consent for communication-tool ingestion: extracting behavioral signals from Slack messages requires documented lawful basis and explicit user consent; failure to obtain consent before ingestion constitutes a GDPR violation",
+    "RISK-05 Adoption and trust: if match explanations are perceived as unconvincing or opaque, developers will reject recommendations at rates above 50%, triggering the defined failure condition",
+    "RISK-06 Weight configuration abuse: admin-configurable dimension weights could be set in ways that encode discriminatory bias (e.g., over-weighting timezone to exclude specific regions); governance controls on weight changes are necessary",
+    "RISK-07 Vector database cost and latency at scale: high-dimensional embeddings for 10,000+ profiles may exceed query latency budgets or incur unexpected cost at the target cloud providers; early benchmarking against vector DB options is required",
+    "RISK-08 Scope creep into HR system of record: stakeholders may push to use the platform for authoritative headcount decisions; this must be explicitly resisted to avoid unintended legal liability"
+  ],
+  "open_questions": [
+    "OQ-01: Which specific HR systems (e.g., Workday, SAP SuccessFactors, BambooHR) must the Phase 1 ETL pipeline ingest from, and are export APIs or file-based exports the expected integration mechanism?",
+    "OQ-02: Is Slack message ingestion required in Phase 1 MVP, or deferred to a later phase? Slack integration introduces significant consent and data-handling complexity that may affect MVP timeline.",
+    "OQ-03: What is the authoritative system of record for project allocation — this platform or the existing HR/project management system — and how are conflicts resolved?",
+    "OQ-04: Which GDPR jurisdictions and data-residency regions must be supported at launch (EU only, or also UK, Switzerland, others)?",
+    "OQ-05: Who holds the role of admin weight configurator — HR administrators, engineering managers, or a dedicated operations role — and is there an approval workflow for weight changes?",
+    "OQ-06: How is developer recommendation rejection measured for the ≤ 50% acceptance criterion — explicit thumbs-down UI action, implicit signal (recommendation ignored for N days), or a combination?",
+    "OQ-07: What is the required re-optimization cadence — real-time event-driven re-scoring, hourly batch, or nightly batch — and does this differ between bench risk and match score updates?"
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "spec_version": "v1",
+  "workflow_id": "518df25b-ec93-4aa8-ad24-0607ca12e281",
+  "task_id": "TASK-002+TASK-003+TASK-004",
+  "title": "Tic-Tac-Toe web app implementation (index.html, style.css, game.js)",
+  "files_affected": [
+    {
+      "path": "projects/tic-tac-toe/index.html",
+      "change_type": "created",
+      "description": "Main HTML page: 3x3 board grid (9 .cell divs with data-index), #status paragraph, #reset-btn, links to style.css and game.js"
+    },
+    {
+      "path": "projects/tic-tac-toe/style.css",
+      "change_type": "created",
+      "description": "CSS Grid board layout, cell hover/taken/winner states, X/O coloring, responsive adjustments for narrow viewports, Reset button styling"
+    },
+    {
+      "path": "projects/tic-tac-toe/game.js",
+      "change_type": "created",
+      "description": "Vanilla JS game logic: board array, currentPlayer, gameOver flag, handleCellClick(), checkWin(), checkDraw(), resetGame(), DOMContentLoaded init, CommonJS export shim for tests"
+    }
+  ],
+  "implementation_notes": "All 8 winning lines are enumerated as a constant (WINNING_LINES). handleCellClick() returns early if gameOver or cell is already filled. resetGame() resets cell.className to 'cell' which clears all state classes in one step. The CommonJS export shim (typeof module !== 'undefined') allows game.js to be required by Node.js test runners without modification.",
+  "contracts_satisfied": [
+    "api-contracts.json#/components/schemas/HandleCellClickFunction",
+    "api-contracts.json#/components/schemas/ResetGameFunction",
+    "api-contracts.json#/components/schemas/GameState",
+    "api-contracts.json#/components/schemas/BoardState",
+    "AC-01: board empty on load, status shows Player X's turn",
+    "AC-02: clicking empty cell places mark",
+    "AC-03: clicking filled cell ignored",
+    "AC-04: turns alternate",
+    "AC-05: win detected and winning cells highlighted",
+    "AC-06: no moves accepted after win",
+    "AC-07: draw detected",
+    "AC-08: reset restores initial state",
+    "AC-09: status updates after each move",
+    "AC-10: runs from index.html in modern browser"
+  ],
+  "test_refs": [
+    "projects/tic-tac-toe/tests/game.test.js"
+  ],
+  "known_limitations": [
+    "Single global JS scope (no modules) — acceptable for this project size",
+    "No keyboard navigation between cells beyond Enter/Space on focused cell",
+    "No animation on mark placement"
+  ]
+}

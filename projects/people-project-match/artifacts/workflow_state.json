@@ -1,0 +1,319 @@
+{
+  "spec_version": "v1",
+  "workflow_id": "cc4fec06-a507-4e61-a593-7ab329a7a1a7",
+  "current_stage": "failed",
+  "stages": {
+    "requirement_ingestion": {
+      "status": "success",
+      "attempt": 0,
+      "agent": "product-agent",
+      "started_at": "2026-06-26T16:27:09Z",
+      "completed_at": "2026-06-26T16:30:09Z",
+      "artifact_refs": [
+        "artifacts/requirements.json",
+        "artifacts/requirements.md"
+      ]
+    },
+    "task_decomposition": {
+      "status": "success",
+      "attempt": 0,
+      "agent": "planner-agent",
+      "started_at": "2026-06-26T16:54:08Z",
+      "completed_at": "2026-06-26T16:59:59Z",
+      "artifact_refs": [
+        "artifacts/workplan.json"
+      ]
+    },
+    "planning_architecture": {
+      "status": "blocked",
+      "attempt": 3,
+      "agent": "architect-agent",
+      "started_at": "2026-06-26T17:39:03Z",
+      "completed_at": "2026-06-26T17:13:59Z",
+      "artifact_refs": [
+        "artifacts/data-model.json"
+      ],
+      "blocking_issues": [
+        "max_retries exhausted: agent architect-agent exited 1: "
+      ]
+    }
+  },
+  "tasks": {
+    "STAGE-REQUIREMENTS": {
+      "status": "success",
+      "attempt": 0,
+      "owner_agent": "product-agent",
+      "stage": "requirement_ingestion",
+      "depends_on": [],
+      "started_at": "2026-06-26T16:27:09Z",
+      "completed_at": "2026-06-26T16:30:09Z",
+      "artifact_refs": [
+        "artifacts/requirements.json",
+        "artifacts/requirements.md"
+      ]
+    },
+    "STAGE-PLAN": {
+      "status": "success",
+      "attempt": 0,
+      "owner_agent": "planner-agent",
+      "stage": "task_decomposition",
+      "depends_on": [
+        "STAGE-REQUIREMENTS"
+      ],
+      "started_at": "2026-06-26T16:54:08Z",
+      "completed_at": "2026-06-26T16:59:59Z",
+      "artifact_refs": [
+        "artifacts/workplan.json"
+      ]
+    },
+    "T-ARCH-01": {
+      "status": "success",
+      "attempt": 0,
+      "owner_agent": "architect-agent",
+      "stage": "planning_architecture",
+      "depends_on": [],
+      "started_at": "2026-06-26T16:59:59Z",
+      "completed_at": "2026-06-26T17:05:48Z",
+      "artifact_refs": [
+        "artifacts/architecture.json"
+      ]
+    },
+    "T-ARCH-02": {
+      "status": "success",
+      "attempt": 0,
+      "owner_agent": "architect-agent",
+      "stage": "planning_architecture",
+      "depends_on": [
+        "T-ARCH-01"
+      ],
+      "started_at": "2026-06-26T17:05:48Z",
+      "completed_at": "2026-06-26T17:13:59Z",
+      "artifact_refs": [
+        "artifacts/data-model.json"
+      ]
+    },
+    "T-ARCH-03": {
+      "status": "blocked",
+      "attempt": 3,
+      "owner_agent": "architect-agent",
+      "stage": "planning_architecture",
+      "depends_on": [
+        "T-ARCH-01",
+        "T-ARCH-02"
+      ],
+      "started_at": "2026-06-26T17:39:03Z",
+      "blocking_issues": [
+        "max_retries exhausted: agent architect-agent exited 1: "
+      ]
+    },
+    "T-ARCH-04": {
+      "status": "success",
+      "attempt": 0,
+      "owner_agent": "architect-agent",
+      "stage": "planning_architecture",
+      "depends_on": [
+        "T-ARCH-01"
+      ],
+      "started_at": "2026-06-26T17:05:48Z",
+      "completed_at": "2026-06-26T17:11:07Z",
+      "artifact_refs": [
+        "artifacts/adr/adr-001-vector-db-selection.json",
+        "artifacts/adr/adr-002-claude-api-integration.json",
+        "artifacts/adr/adr-003-gdpr-compliance-strategy.json",
+        "artifacts/adr/adr-004-auth-strategy.json"
+      ]
+    },
+    "T-DEV-01": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "developer-agent",
+      "stage": "code_generation",
+      "depends_on": [
+        "T-ARCH-01",
+        "T-ARCH-02",
+        "T-ARCH-03"
+      ]
+    },
+    "T-DEV-09": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "developer-agent",
+      "stage": "code_generation",
+      "depends_on": [
+        "T-DEV-01"
+      ]
+    },
+    "T-DEV-02": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "developer-agent",
+      "stage": "code_generation",
+      "depends_on": [
+        "T-DEV-01",
+        "T-DEV-09"
+      ]
+    },
+    "T-DEV-03": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "developer-agent",
+      "stage": "code_generation",
+      "depends_on": [
+        "T-DEV-01",
+        "T-DEV-02"
+      ]
+    },
+    "T-DEV-04": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "developer-agent",
+      "stage": "code_generation",
+      "depends_on": [
+        "T-DEV-02",
+        "T-DEV-03"
+      ]
+    },
+    "T-DEV-05": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "developer-agent",
+      "stage": "code_generation",
+      "depends_on": [
+        "T-DEV-02"
+      ]
+    },
+    "T-DEV-06": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "developer-agent",
+      "stage": "code_generation",
+      "depends_on": [
+        "T-DEV-03",
+        "T-DEV-05"
+      ]
+    },
+    "T-DEV-07": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "developer-agent",
+      "stage": "code_generation",
+      "depends_on": [
+        "T-DEV-01"
+      ]
+    },
+    "T-DEV-08": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "developer-agent",
+      "stage": "code_generation",
+      "depends_on": [
+        "T-DEV-01",
+        "T-DEV-02"
+      ]
+    },
+    "T-DEV-10": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "developer-agent",
+      "stage": "code_generation",
+      "depends_on": [
+        "T-DEV-02",
+        "T-DEV-03",
+        "T-DEV-04"
+      ]
+    },
+    "T-DEV-11": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "developer-agent",
+      "stage": "code_generation",
+      "depends_on": [
+        "T-DEV-02",
+        "T-DEV-05",
+        "T-DEV-06"
+      ]
+    },
+    "T-DEV-12": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "developer-agent",
+      "stage": "code_generation",
+      "depends_on": [
+        "T-DEV-03",
+        "T-DEV-09"
+      ]
+    },
+    "T-REV-01": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "reviewer-agent",
+      "stage": "code_review",
+      "depends_on": [
+        "T-DEV-01",
+        "T-DEV-02",
+        "T-DEV-03",
+        "T-DEV-04",
+        "T-DEV-05",
+        "T-DEV-06",
+        "T-DEV-07",
+        "T-DEV-08",
+        "T-DEV-09",
+        "T-DEV-10",
+        "T-DEV-11",
+        "T-DEV-12"
+      ]
+    },
+    "T-QA-01": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "qa-agent",
+      "stage": "testing_validation",
+      "depends_on": [
+        "T-REV-01"
+      ]
+    },
+    "T-QA-02": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "qa-agent",
+      "stage": "testing_validation",
+      "depends_on": [
+        "T-QA-01"
+      ]
+    },
+    "T-QA-03": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "qa-agent",
+      "stage": "testing_validation",
+      "depends_on": [
+        "T-QA-01"
+      ]
+    },
+    "T-QA-04": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "qa-agent",
+      "stage": "testing_validation",
+      "depends_on": [
+        "T-QA-01"
+      ]
+    },
+    "T-DEVOPS-01": {
+      "status": "pending",
+      "attempt": 0,
+      "owner_agent": "devops-agent",
+      "stage": "deployment",
+      "depends_on": [
+        "T-REV-01",
+        "T-QA-01",
+        "T-QA-02",
+        "T-QA-03"
+      ]
+    }
+  },
+  "halted": true,
+  "max_retries": 3,
+  "created_at": "2026-06-26T16:27:09Z",
+  "updated_at": "2026-06-26T17:39:05Z"
+}

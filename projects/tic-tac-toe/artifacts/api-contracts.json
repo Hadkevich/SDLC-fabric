@@ -1,0 +1,92 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Tic-Tac-Toe Browser Game Contracts",
+    "version": "1.0.0",
+    "description": "Internal interface contracts for the tic-tac-toe browser game. No HTTP endpoints — these describe the JavaScript module API and DOM contract."
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "CellIndex": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 8,
+        "description": "Zero-based index into the 9-cell board array, row-major order (0=top-left, 8=bottom-right)"
+      },
+      "CellValue": {
+        "oneOf": [
+          { "type": "null" },
+          { "type": "string", "enum": ["X", "O"] }
+        ],
+        "description": "The value stored in a board cell: null (empty), X, or O"
+      },
+      "BoardState": {
+        "type": "array",
+        "minItems": 9,
+        "maxItems": 9,
+        "items": { "$ref": "#/components/schemas/CellValue" },
+        "description": "Full board as a 9-element array in row-major order"
+      },
+      "GameStatus": {
+        "type": "string",
+        "enum": ["in_progress", "win_X", "win_O", "draw"],
+        "description": "Current status of the game"
+      },
+      "GameState": {
+        "type": "object",
+        "required": ["board", "currentPlayer", "status", "gameOver", "winningLine"],
+        "properties": {
+          "board": { "$ref": "#/components/schemas/BoardState" },
+          "currentPlayer": { "type": "string", "enum": ["X", "O"] },
+          "status": { "$ref": "#/components/schemas/GameStatus" },
+          "gameOver": { "type": "boolean" },
+          "winningLine": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": { "$ref": "#/components/schemas/CellIndex" }
+              }
+            ],
+            "description": "Three cell indices forming the winning line, or null if no winner yet"
+          }
+        }
+      },
+      "CellClickEvent": {
+        "type": "object",
+        "required": ["index"],
+        "properties": {
+          "index": { "$ref": "#/components/schemas/CellIndex" }
+        },
+        "description": "Fired when a board cell is clicked. game.js handles this event."
+      },
+      "HandleCellClickFunction": {
+        "type": "object",
+        "description": "game.js function: handleCellClick(index: CellIndex) => void. Validates move, updates board, checks win/draw, updates DOM.",
+        "properties": {
+          "input": { "$ref": "#/components/schemas/CellIndex" },
+          "sideEffects": {
+            "type": "array",
+            "items": { "type": "string" },
+            "example": ["Updates board DOM cell textContent", "Adds .winner class to winning cells", "Updates status message", "Sets gameOver = true on terminal state"]
+          }
+        }
+      },
+      "ResetGameFunction": {
+        "type": "object",
+        "description": "game.js function: resetGame() => void. Clears board array, resets currentPlayer to X, clears DOM cells and classes, resets status message.",
+        "properties": {
+          "input": { "type": "null" },
+          "sideEffects": {
+            "type": "array",
+            "items": { "type": "string" },
+            "example": ["Clears all cell textContent", "Removes .winner class from all cells", "Resets status to 'Player X's turn'", "Sets gameOver = false"]
+          }
+        }
+      }
+    }
+  }
+}

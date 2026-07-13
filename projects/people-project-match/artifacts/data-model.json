@@ -1,0 +1,2562 @@
+{
+  "spec_version": "v1",
+  "description": "Relational and vector-store data model for the NEURAL SYNC Operator–Project Alignment Platform. All entities are persisted in PostgreSQL 16 (relational) and Qdrant (vector embeddings). PII fields are encrypted at rest using AES-256 application-layer encryption. This model supports: multi-dimensional matching (AC-03), developer profile ingestion (AC-01, AC-06, AC-08), GDPR PII deletion within 72 hours (AC-12), bench risk and burnout risk scoring (AC-07, AC-08), and admin-configurable dimension weights (AC-04).",
+  "relational_store": {
+    "engine": "PostgreSQL 16",
+    "encryption_strategy": "Application-layer AES-256-GCM for all PII columns. Encryption keys are managed externally (environment variable / secrets manager) and never stored in the database or artifact files. Column values are stored as Base64-encoded ciphertext. Decryption occurs in the application service layer only.",
+    "migration_strategy": "Versioned SQL migration scripts executed in order on startup. Schema versioned via a migrations table. Rollback scripts provided for each migration.",
+    "connection_pool": "Max 20 connections per uvicorn worker process; 5-second queue timeout before HTTP 503.",
+    "referential_integrity": "All foreign key constraints enforced at the database level with ON DELETE behavior specified per relationship."
+  },
+  "vector_store": {
+    "engine": "Qdrant",
+    "version": "latest stable",
+    "encryption_at_rest": true,
+    "collections": [
+      {
+        "name": "developer_skill_embeddings",
+        "description": "High-dimensional embeddings of developer skill profiles (skills + experience fields). Used for cosine similarity computation in skill_score dimension of the matching engine.",
+        "vector_dimensions": 1536,
+        "distance_metric": "cosine",
+        "index_type": "HNSW",
+        "hnsw_config": {
+          "m": 16,
+          "ef_construction": 100,
+          "full_scan_threshold": 10000
+        },
+        "payload_schema": {
+          "developer_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Foreign key to DeveloperProfile.id in relational store. Used for deletion lookup (AC-12).",
+            "indexed": true
+          },
+          "embedding_type": {
+            "type": "string",
+            "enum": ["skill"],
+            "description": "Discriminator for collection filtering. Always 'skill' in this collection.",
+            "indexed": true
+          },
+          "profile_version": {
+            "type": "integer",
+            "description": "Monotonically increasing version counter. Incremented on each profile update to detect staleness.",
+            "indexed": false
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601 timestamp of when this embedding was generated.",
+            "indexed": false
+          },
+          "source_fields": {
+            "type": "array",
+            "items": "string",
+            "description": "List of DeveloperProfile field names that contributed to this embedding (e.g. ['skills', 'experience']).",
+            "indexed": false
+          }
+        },
+        "deletion_policy": "Vectors are hard-deleted by developer_id payload filter as part of the PII deletion workflow (AC-12). Deletion must be confirmed before the deletion job is marked complete."
+      },
+      {
+        "name": "developer_behavioral_embeddings",
+        "description": "High-dimensional embeddings of developer behavioral signals (work_style + motivation_vector + career_goals). Used for workstyle_score, motivation_score, and growth_score dimensions in the matching engine.",
+        "vector_dimensions": 1536,
+        "distance_metric": "cosine",
+        "index_type": "HNSW",
+        "hnsw_config": {
+          "m": 16,
+          "ef_construction": 100,
+          "full_scan_threshold": 10000
+        },
+        "payload_schema": {
+          "developer_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Foreign key to DeveloperProfile.id in relational store. Used for deletion lookup (AC-12).",
+            "indexed": true
+          },
+          "embedding_type": {
+            "type": "string",
+            "enum": ["behavioral"],
+            "description": "Discriminator for collection filtering. Always 'behavioral' in this collection.",
+            "indexed": true
+          },
+          "profile_version": {
+            "type": "integer",
+            "description": "Monotonically increasing version counter. Incremented on each profile update.",
+            "indexed": false
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601 timestamp of when this embedding was generated.",
+            "indexed": false
+          },
+          "source_fields": {
+            "type": "array",
+            "items": "string",
+            "description": "List of DeveloperProfile field names that contributed to this embedding (e.g. ['work_style', 'motivation_vector', 'career_goals']).",
+            "indexed": false
+          }
+        },
+        "deletion_policy": "Vectors are hard-deleted by developer_id payload filter as part of the PII deletion workflow (AC-12)."
+      },
+      {
+        "name": "project_skill_embeddings",
+        "description": "High-dimensional embeddings of project skill requirements (required_skills field). Used for cosine similarity against developer_skill_embeddings to compute skill_score.",
+        "vector_dimensions": 1536,
+        "distance_metric": "cosine",
+        "index_type": "HNSW",
+        "hnsw_config": {
+          "m": 16,
+          "ef_construction": 100,
+          "full_scan_threshold": 10000
+        },
+        "payload_schema": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Foreign key to ProjectProfile.id in relational store.",
+            "indexed": true
+          },
+          "embedding_type": {
+            "type": "string",
+            "enum": ["project_skill"],
+            "description": "Discriminator for collection filtering.",
+            "indexed": true
+          },
+          "profile_version": {
+            "type": "integer",
+            "description": "Monotonically increasing version counter. Incremented on each project profile update.",
+            "indexed": false
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601 timestamp of when this embedding was generated.",
+            "indexed": false
+          }
+        },
+        "deletion_policy": "Vectors are deleted when the associated ProjectProfile is deleted from the relational store. Project data is not PII; deletion is not subject to the 72-hour GDPR SLA."
+      },
+      {
+        "name": "project_behavioral_embeddings",
+        "description": "High-dimensional embeddings of project behavioral profile (team_structure + workload_intensity + innovation_level + growth_opportunities). Used for workstyle_score, motivation_score, and growth_score dimensions.",
+        "vector_dimensions": 1536,
+        "distance_metric": "cosine",
+        "index_type": "HNSW",
+        "hnsw_config": {
+          "m": 16,
+          "ef_construction": 100,
+          "full_scan_threshold": 10000
+        },
+        "payload_schema": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Foreign key to ProjectProfile.id in relational store.",
+            "indexed": true
+          },
+          "embedding_type": {
+            "type": "string",
+            "enum": ["project_behavioral"],
+            "description": "Discriminator for collection filtering.",
+            "indexed": true
+          },
+          "profile_version": {
+            "type": "integer",
+            "description": "Monotonically increasing version counter.",
+            "indexed": false
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601 timestamp of when this embedding was generated.",
+            "indexed": false
+          }
+        },
+        "deletion_policy": "Vectors are deleted when the associated ProjectProfile is deleted from the relational store."
+      }
+    ]
+  },
+  "pii_policy": {
+    "encryption_algorithm": "AES-256-GCM",
+    "key_management": "Encryption keys stored in environment variables or an external secrets manager. Keys are never persisted in the database, artifact files, or application logs.",
+    "pii_marker": "Fields containing personally identifiable information are annotated with pii: true and encryption_at_rest: true in their field definition.",
+    "deletion_sla_hours": 72,
+    "deletion_mechanism": "Hard delete (physical removal of row data and encrypted column values). Soft-delete flag used only during the deletion job execution window. After deletion, GET /developers/{id} returns HTTP 404.",
+    "right_of_access": "On a GDPR right-of-access request, all PII stored across DeveloperProfile, ConsentRecord, UserAccount, and derived records (BenchRiskScore, BurnoutRiskScore, Allocation) is gathered and returned to the requesting developer.",
+    "lawful_basis_required": "Each processing activity documented in ConsentRecord must have an explicitly recorded lawful basis before ETL pipeline processes personal data."
+  },
+  "entities": [
+    {
+      "name": "UserAccount",
+      "table": "user_accounts",
+      "description": "Authentication and authorization account. Maps authenticated users to their role and optionally to a DeveloperProfile. Supports three roles: developer, manager, admin.",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID v4. Never changes after creation."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "pii": true,
+          "encryption_at_rest": true,
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "max_length": 254,
+            "format": "email"
+          },
+          "description": "PII. User's email address. Stored AES-256-GCM encrypted. Used for login and identification. Unique across all accounts."
+        },
+        {
+          "name": "password_hash",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "max_length": 256
+          },
+          "description": "Bcrypt hash of the user's password (work factor >= 12). Never stored in plaintext. Not considered PII but treated as sensitive."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "enum": ["developer", "manager", "admin"]
+          },
+          "description": "Role for RBAC enforcement. developer: own-profile access only; manager: team risk and suggestion views; admin: full system access including weight configuration."
+        },
+        {
+          "name": "developer_profile_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": true,
+            "unique": true,
+            "foreign_key": {
+              "references_table": "developer_profiles",
+              "references_column": "id",
+              "on_delete": "SET NULL"
+            }
+          },
+          "description": "FK to DeveloperProfile. Populated only for users with role='developer'. NULL for manager and admin accounts. SET NULL on profile deletion."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "constraints": {
+            "nullable": false,
+            "default": true
+          },
+          "description": "False if account is deactivated (e.g., employee departure). Inactive accounts cannot authenticate."
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of account creation."
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of last account update. Updated by trigger on every row change."
+        },
+        {
+          "name": "last_login_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "UTC timestamp of the user's most recent successful authentication. NULL if never logged in."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_user_accounts_email_hash",
+          "columns": ["email"],
+          "type": "btree",
+          "note": "Index on ciphertext of email to support encrypted equality lookups via deterministic encryption or lookup by hash."
+        },
+        {
+          "name": "idx_user_accounts_role",
+          "columns": ["role"],
+          "type": "btree"
+        }
+      ],
+      "validation_rules": [
+        "role must be one of: developer, manager, admin",
+        "email must be a valid RFC 5321 email address before encryption",
+        "password_hash must be a bcrypt hash; plaintext passwords must never be persisted",
+        "developer_profile_id must be NULL for role != 'developer'"
+      ]
+    },
+    {
+      "name": "RefreshToken",
+      "table": "refresh_tokens",
+      "description": "Stores hashed refresh tokens for session continuity. Supports token revocation for compromised refresh token handling.",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID."
+        },
+        {
+          "name": "user_account_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "foreign_key": {
+              "references_table": "user_accounts",
+              "references_column": "id",
+              "on_delete": "CASCADE"
+            }
+          },
+          "description": "FK to UserAccount. Cascade-deleted when user account is removed."
+        },
+        {
+          "name": "token_hash",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "max_length": 256
+          },
+          "description": "SHA-256 hash of the opaque refresh token string issued to the client. Never stores the raw token."
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false
+          },
+          "description": "UTC expiry timestamp. Default token TTL is 7 days from issuance."
+        },
+        {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "UTC timestamp of revocation. Non-NULL means the token is invalid regardless of expiry."
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of token issuance."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_refresh_tokens_user_account_id",
+          "columns": ["user_account_id"],
+          "type": "btree"
+        },
+        {
+          "name": "idx_refresh_tokens_token_hash",
+          "columns": ["token_hash"],
+          "type": "btree"
+        }
+      ]
+    },
+    {
+      "name": "DeveloperProfile",
+      "table": "developer_profiles",
+      "description": "Core structured profile of a developer. Captures all multi-dimensional attributes used by the matching engine and risk engine. PII fields are encrypted at rest. Satisfies AC-01, AC-06, AC-08. Supports behavioral trait extraction from CV and Git logs via the profile enrichment endpoint.",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID v4 identifier. Immutable after creation."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "pii": true,
+          "encryption_at_rest": true,
+          "constraints": {
+            "nullable": false,
+            "max_length": 512
+          },
+          "description": "PII. Developer's full name. Stored AES-256-GCM encrypted. Displayed in dashboards to authorized users only."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "pii": true,
+          "encryption_at_rest": true,
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "max_length": 254,
+            "format": "email"
+          },
+          "description": "PII. Developer's primary email address. Stored AES-256-GCM encrypted. Unique across all developer profiles."
+        },
+        {
+          "name": "skills",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": false,
+            "default": "[]"
+          },
+          "description": "Structured array of skill objects. Each element: { name: string, proficiency_level: enum('beginner','intermediate','advanced','expert'), years_experience: number (nullable), verified: boolean }. Used for skill_score dimension (AC-03). Required for matching eligibility.",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "max_length": 128 },
+                "proficiency_level": { "type": "string", "enum": ["beginner", "intermediate", "advanced", "expert"] },
+                "years_experience": { "type": "number", "nullable": true, "min": 0 },
+                "verified": { "type": "boolean", "default": false },
+                "source": { "type": "string", "enum": ["self_reported", "git_extracted", "jira_extracted", "cv_extracted", "admin_verified"], "nullable": true }
+              },
+              "required": ["name", "proficiency_level"]
+            }
+          }
+        },
+        {
+          "name": "experience",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": false,
+            "default": "{}"
+          },
+          "description": "Structured experience summary: { total_years: number, seniority_level: enum('junior','mid','senior','staff','principal'), domains: string[], certifications: string[] }. Contributes to skill_score and growth_score dimensions (AC-03).",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "total_years": { "type": "number", "min": 0, "nullable": false },
+              "seniority_level": { "type": "string", "enum": ["junior", "mid", "senior", "staff", "principal"], "nullable": false },
+              "domains": { "type": "array", "items": "string" },
+              "certifications": { "type": "array", "items": "string" }
+            },
+            "required": ["total_years", "seniority_level"]
+          }
+        },
+        {
+          "name": "work_style",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": false,
+            "default": "{}"
+          },
+          "description": "Structured behavioral work style: { location_preference: enum('remote','hybrid','onsite'), collaboration_style: enum('independent','pair_programming','team_oriented'), autonomy_level: number [0.0-1.0], communication_frequency: enum('async','sync','mixed'), pace_preference: enum('steady','fast_paced','variable') }. Extracted from CV/Git/Slack signals by Claude profile enricher (AC-06). Used for workstyle_score dimension (AC-03, AC-08).",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "location_preference": { "type": "string", "enum": ["remote", "hybrid", "onsite"], "nullable": true },
+              "collaboration_style": { "type": "string", "enum": ["independent", "pair_programming", "team_oriented"], "nullable": true },
+              "autonomy_level": { "type": "number", "min": 0.0, "max": 1.0, "nullable": true },
+              "communication_frequency": { "type": "string", "enum": ["async", "sync", "mixed"], "nullable": true },
+              "pace_preference": { "type": "string", "enum": ["steady", "fast_paced", "variable"], "nullable": true }
+            }
+          }
+        },
+        {
+          "name": "motivation_vector",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": false,
+            "default": "[]"
+          },
+          "description": "Array of floats representing the developer's motivation profile across named dimensions. Schema: [{ dimension: string, score: number [0.0-1.0] }]. Dimensions include: innovation, impact, learning, autonomy, recognition, stability, collaboration. Extracted by Claude enricher from CV and Slack signals (AC-06). Used for motivation_score dimension of matching (AC-03). A best-matched project motivation_score below 0.3 triggers burnout flag (AC-08).",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "dimension": { "type": "string", "enum": ["innovation", "impact", "learning", "autonomy", "recognition", "stability", "collaboration"] },
+                "score": { "type": "number", "min": 0.0, "max": 1.0 }
+              },
+              "required": ["dimension", "score"]
+            }
+          }
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "max_length": 64,
+            "format": "IANA timezone identifier (e.g. 'Europe/Warsaw', 'America/New_York')"
+          },
+          "description": "Developer's working timezone as an IANA timezone string. Used for timezone_score dimension in matching (AC-03)."
+        },
+        {
+          "name": "availability_hours",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0,
+            "max": 80,
+            "max_decimal_places": 1
+          },
+          "description": "Developer's available working hours per week. Used as the threshold for burnout over-allocation detection: burnout_risk_score >= 0.7 when allocated_hours_per_week exceeds this value (AC-08). Must be a positive number not exceeding 80."
+        },
+        {
+          "name": "career_goals",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": false,
+            "default": "[]"
+          },
+          "description": "Structured list of career goal objects: [{ goal: string, priority: enum('low','medium','high'), timeline_months: integer (nullable) }]. Extracted from CV text by Claude enricher (AC-06). Used for growth_score dimension in matching (AC-03).",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "goal": { "type": "string", "max_length": 512 },
+                "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+                "timeline_months": { "type": "integer", "min": 1, "nullable": true }
+              },
+              "required": ["goal", "priority"]
+            }
+          }
+        },
+        {
+          "name": "project_history",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": false,
+            "default": "[]"
+          },
+          "description": "Array of past project references: [{ project_name: string, role: string, duration_months: integer, technologies: string[], highlights: string (nullable) }]. Ingested from HR exports and Git logs. Contributes to experience scoring and skill extraction (AC-06).",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "project_name": { "type": "string", "max_length": 256 },
+                "role": { "type": "string", "max_length": 128 },
+                "duration_months": { "type": "integer", "min": 0 },
+                "technologies": { "type": "array", "items": "string" },
+                "highlights": { "type": "string", "max_length": 1024, "nullable": true }
+              },
+              "required": ["project_name", "role", "duration_months"]
+            }
+          }
+        },
+        {
+          "name": "profile_completeness_score",
+          "type": "integer",
+          "constraints": {
+            "nullable": false,
+            "default": 0,
+            "min": 0,
+            "max": 100
+          },
+          "description": "Computed completeness score [0-100] based on presence and richness of required fields. Profiles below the configured threshold (default 60) are excluded from active matching. Computed on each profile update."
+        },
+        {
+          "name": "is_eligible_for_matching",
+          "type": "boolean",
+          "constraints": {
+            "nullable": false,
+            "default": false
+          },
+          "description": "True when profile_completeness_score >= configured minimum threshold. Controls whether developer appears in match candidates. Set automatically by the profile store on each update."
+        },
+        {
+          "name": "skill_embedding_id",
+          "type": "string",
+          "constraints": {
+            "nullable": true,
+            "max_length": 256
+          },
+          "description": "Qdrant point ID for the developer's skill embedding in the developer_skill_embeddings collection. NULL until first embedding is generated."
+        },
+        {
+          "name": "behavioral_embedding_id",
+          "type": "string",
+          "constraints": {
+            "nullable": true,
+            "max_length": 256
+          },
+          "description": "Qdrant point ID for the developer's behavioral embedding in the developer_behavioral_embeddings collection. NULL until first embedding is generated."
+        },
+        {
+          "name": "embedding_version",
+          "type": "integer",
+          "constraints": {
+            "nullable": false,
+            "default": 0
+          },
+          "description": "Monotonically increasing version counter for vector embeddings. Incremented on each profile update that requires re-embedding. Used to detect stale embeddings."
+        },
+        {
+          "name": "last_sync_timestamp",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "UTC timestamp of the last successful ETL pipeline sync for this developer. NULL for manually created profiles. Used by admin dashboard to flag stale profiles."
+        },
+        {
+          "name": "source_system_id_hash",
+          "type": "string",
+          "constraints": {
+            "nullable": true,
+            "unique": true,
+            "max_length": 64
+          },
+          "description": "SHA-256 hash of the source system's unique identifier for this developer record (e.g., HR system employee ID). Used by ETL pipeline for deduplication. NULL for manually created profiles."
+        },
+        {
+          "name": "requires_manual_review",
+          "type": "boolean",
+          "constraints": {
+            "nullable": false,
+            "default": false
+          },
+          "description": "True when Claude profile enrichment failed after max retries during ETL. Flagged records require manual field population before becoming eligible for matching."
+        },
+        {
+          "name": "enrichment_source",
+          "type": "string",
+          "constraints": {
+            "nullable": true,
+            "enum": ["cv_text", "git_log", "jira_export", "slack_export", "manual", "hr_system"]
+          },
+          "description": "The primary source from which behavioral trait extraction was performed. Informational; used for data quality reporting."
+        },
+        {
+          "name": "is_deleted",
+          "type": "boolean",
+          "constraints": {
+            "nullable": false,
+            "default": false
+          },
+          "description": "Set to true when a PII deletion job begins. GET /developers/{id} returns HTTP 404 when is_deleted=true. The row is hard-deleted after vector embeddings are also confirmed deleted. This field exists only transiently during the 72-hour deletion window."
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of profile creation."
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of last profile update. Maintained via trigger."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_developer_profiles_email_hash",
+          "columns": ["email"],
+          "type": "btree",
+          "note": "Index on deterministically encrypted or hashed email for equality lookups."
+        },
+        {
+          "name": "idx_developer_profiles_is_eligible",
+          "columns": ["is_eligible_for_matching"],
+          "type": "btree",
+          "note": "Filters out incomplete profiles from matching queries."
+        },
+        {
+          "name": "idx_developer_profiles_source_hash",
+          "columns": ["source_system_id_hash"],
+          "type": "btree",
+          "note": "Deduplication lookup during ETL upsert."
+        },
+        {
+          "name": "idx_developer_profiles_is_deleted",
+          "columns": ["is_deleted"],
+          "type": "btree",
+          "note": "Allows fast exclusion of soft-deleted profiles."
+        }
+      ],
+      "pii_fields": ["full_name", "email"],
+      "validation_rules": [
+        "skills must be a non-null JSON array; each element must have name (string) and proficiency_level (one of: beginner, intermediate, advanced, expert)",
+        "experience.seniority_level must be one of: junior, mid, senior, staff, principal",
+        "availability_hours must be a non-negative number not exceeding 80",
+        "timezone must be a valid IANA timezone string",
+        "motivation_vector elements must have dimension in allowed enum and score in [0.0, 1.0]",
+        "profile_completeness_score is computed server-side; clients must not supply it",
+        "is_deleted is managed by the GDPR deletion workflow; clients must not set it directly",
+        "source_system_id_hash must be unique when non-null"
+      ]
+    },
+    {
+      "name": "ProjectProfile",
+      "table": "project_profiles",
+      "description": "Structured profile of a project capturing all multi-dimensional attributes required for developer-project matching. No PII fields. Supports AC-02 and all five matching dimensions (AC-03).",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID v4 identifier. Immutable after creation."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "max_length": 256
+          },
+          "description": "Human-readable project name. Displayed in developer and manager dashboards."
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "constraints": {
+            "nullable": true,
+            "max_length": 4096
+          },
+          "description": "Free-text project description. Used as input for generating project behavioral embeddings."
+        },
+        {
+          "name": "required_skills",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": false,
+            "default": "[]"
+          },
+          "description": "Array of required skill objects: [{ name: string, proficiency_level: enum, required: boolean, weight: number [0.0-1.0] (nullable) }]. Used for skill_score dimension in matching (AC-03). Triggers re-embedding in project_skill_embeddings collection on change.",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string", "max_length": 128 },
+                "proficiency_level": { "type": "string", "enum": ["beginner", "intermediate", "advanced", "expert"] },
+                "required": { "type": "boolean", "default": true },
+                "weight": { "type": "number", "min": 0.0, "max": 1.0, "nullable": true }
+              },
+              "required": ["name", "proficiency_level"]
+            }
+          }
+        },
+        {
+          "name": "team_structure",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": false,
+            "default": "{}"
+          },
+          "description": "Describes the team context: { team_size: integer, collaboration_model: enum('agile','waterfall','kanban','hybrid'), pairing_culture: enum('none','occasional','frequent','extreme'), autonomy_level: number [0.0-1.0] }. Used for workstyle_score dimension (AC-03).",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "team_size": { "type": "integer", "min": 1, "nullable": true },
+              "collaboration_model": { "type": "string", "enum": ["agile", "waterfall", "kanban", "hybrid"], "nullable": true },
+              "pairing_culture": { "type": "string", "enum": ["none", "occasional", "frequent", "extreme"], "nullable": true },
+              "autonomy_level": { "type": "number", "min": 0.0, "max": 1.0, "nullable": true }
+            }
+          }
+        },
+        {
+          "name": "workload_intensity",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "enum": ["low", "medium", "high", "critical"]
+          },
+          "description": "Workload intensity level of the project. Used for workstyle_score dimension (AC-03) and burnout risk detection (AC-08)."
+        },
+        {
+          "name": "innovation_level",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0
+          },
+          "description": "Numeric innovation level [0.0-1.0]: 0.0 = maintenance/legacy, 1.0 = cutting-edge greenfield. Used for motivation_score dimension (AC-03)."
+        },
+        {
+          "name": "timezone_overlap",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": false,
+            "default": "[]"
+          },
+          "description": "Array of IANA timezone strings representing the project's required/expected working timezone windows, or a UTC offset range. Used for timezone_score dimension in matching (AC-03).",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "timezone": { "type": "string", "format": "IANA timezone" },
+                "overlap_hours_min": { "type": "number", "min": 0, "max": 24, "nullable": true }
+              },
+              "required": ["timezone"]
+            }
+          }
+        },
+        {
+          "name": "duration_weeks",
+          "type": "integer",
+          "constraints": {
+            "nullable": true,
+            "min": 1
+          },
+          "description": "Planned project duration in weeks. Informational; bench risk uses start_date and end_date for precision."
+        },
+        {
+          "name": "start_date",
+          "type": "date",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "Planned project start date (ISO 8601 YYYY-MM-DD). NULL if not yet scheduled."
+        },
+        {
+          "name": "end_date",
+          "type": "date",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "Planned project end date (ISO 8601 YYYY-MM-DD). Changes to this field trigger bench risk score recomputation for all developers allocated to this project (AC-07)."
+        },
+        {
+          "name": "growth_opportunities",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": false,
+            "default": "[]"
+          },
+          "description": "Array of growth opportunity objects: [{ type: enum('mentorship','new_technology','leadership','architecture','domain'), description: string }]. Used for growth_score dimension in matching (AC-03).",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": { "type": "string", "enum": ["mentorship", "new_technology", "leadership", "architecture", "domain"] },
+                "description": { "type": "string", "max_length": 512 }
+              },
+              "required": ["type", "description"]
+            }
+          }
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "enum": ["planned", "active", "on_hold", "completed", "cancelled"],
+            "default": "planned"
+          },
+          "description": "Project lifecycle status. Only 'active' projects are included in default match candidate pools."
+        },
+        {
+          "name": "skill_embedding_id",
+          "type": "string",
+          "constraints": {
+            "nullable": true,
+            "max_length": 256
+          },
+          "description": "Qdrant point ID for this project's skill embedding in the project_skill_embeddings collection."
+        },
+        {
+          "name": "behavioral_embedding_id",
+          "type": "string",
+          "constraints": {
+            "nullable": true,
+            "max_length": 256
+          },
+          "description": "Qdrant point ID for this project's behavioral embedding in the project_behavioral_embeddings collection."
+        },
+        {
+          "name": "embedding_version",
+          "type": "integer",
+          "constraints": {
+            "nullable": false,
+            "default": 0
+          },
+          "description": "Monotonically increasing version counter for project embeddings. Incremented on each update that requires re-embedding."
+        },
+        {
+          "name": "source_system_id_hash",
+          "type": "string",
+          "constraints": {
+            "nullable": true,
+            "unique": true,
+            "max_length": 64
+          },
+          "description": "SHA-256 hash of the source system's project identifier. Used for ETL deduplication."
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of project profile creation."
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of last project profile update. Maintained via trigger."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_project_profiles_status",
+          "columns": ["status"],
+          "type": "btree",
+          "note": "Filters active projects for matching candidate pool."
+        },
+        {
+          "name": "idx_project_profiles_end_date",
+          "columns": ["end_date"],
+          "type": "btree",
+          "note": "Efficient lookup for bench risk score recomputation based on approaching end dates."
+        },
+        {
+          "name": "idx_project_profiles_source_hash",
+          "columns": ["source_system_id_hash"],
+          "type": "btree"
+        }
+      ],
+      "pii_fields": [],
+      "validation_rules": [
+        "required_skills must be a non-null JSON array",
+        "workload_intensity must be one of: low, medium, high, critical",
+        "innovation_level must be a float in [0.0, 1.0]",
+        "status must be one of: planned, active, on_hold, completed, cancelled",
+        "end_date must be null or a date after start_date",
+        "timezone_overlap elements must include a valid IANA timezone string"
+      ]
+    },
+    {
+      "name": "Allocation",
+      "table": "allocations",
+      "description": "Records a developer's allocation to a project with time bounds and hours. Changes to allocations trigger: (1) bench risk score recomputation for the developer, (2) burnout risk score recomputation if allocated_hours_per_week approaches or exceeds developer availability_hours. Supports AC-07, AC-08.",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID."
+        },
+        {
+          "name": "developer_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "foreign_key": {
+              "references_table": "developer_profiles",
+              "references_column": "id",
+              "on_delete": "CASCADE"
+            }
+          },
+          "description": "FK to DeveloperProfile. Cascade-deleted when developer profile is deleted (GDPR deletion workflow, AC-12)."
+        },
+        {
+          "name": "project_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "foreign_key": {
+              "references_table": "project_profiles",
+              "references_column": "id",
+              "on_delete": "CASCADE"
+            }
+          },
+          "description": "FK to ProjectProfile. Cascade-deleted when project profile is removed."
+        },
+        {
+          "name": "allocated_hours_per_week",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0,
+            "max": 80,
+            "max_decimal_places": 1
+          },
+          "description": "Developer's committed hours per week on this project. Summed across all active allocations and compared against DeveloperProfile.availability_hours for burnout detection (AC-08)."
+        },
+        {
+          "name": "allocation_percentage",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 100.0,
+            "max_decimal_places": 1
+          },
+          "description": "Allocation expressed as a percentage of the developer's availability_hours. Computed as (allocated_hours_per_week / availability_hours) * 100. Stored for convenience; authoritative value is allocated_hours_per_week."
+        },
+        {
+          "name": "start_date",
+          "type": "date",
+          "constraints": {
+            "nullable": false
+          },
+          "description": "Start date of this allocation (ISO 8601 YYYY-MM-DD)."
+        },
+        {
+          "name": "end_date",
+          "type": "date",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "End date of this allocation. NULL means open-ended allocation. Changes trigger bench risk score recomputation (AC-07)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "enum": ["pending", "active", "completed", "cancelled"],
+            "default": "pending"
+          },
+          "description": "Allocation lifecycle status. Only 'active' allocations contribute to total allocated hours for burnout detection."
+        },
+        {
+          "name": "created_by",
+          "type": "uuid",
+          "constraints": {
+            "nullable": true,
+            "foreign_key": {
+              "references_table": "user_accounts",
+              "references_column": "id",
+              "on_delete": "SET NULL"
+            }
+          },
+          "description": "FK to UserAccount who created this allocation. SET NULL when the creating user account is deleted."
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "constraints": {
+            "nullable": true,
+            "max_length": 2048
+          },
+          "description": "Optional human-readable notes from the manager regarding this allocation decision."
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of allocation record creation."
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of last allocation update. Maintained via trigger."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_allocations_developer_id",
+          "columns": ["developer_id"],
+          "type": "btree",
+          "note": "Efficient lookup of all allocations for a developer."
+        },
+        {
+          "name": "idx_allocations_project_id",
+          "columns": ["project_id"],
+          "type": "btree"
+        },
+        {
+          "name": "idx_allocations_status",
+          "columns": ["status"],
+          "type": "btree"
+        },
+        {
+          "name": "idx_allocations_developer_status",
+          "columns": ["developer_id", "status"],
+          "type": "btree",
+          "note": "Composite index for querying active allocations per developer for burnout detection."
+        }
+      ],
+      "pii_fields": [],
+      "validation_rules": [
+        "allocated_hours_per_week must be a non-negative number not exceeding 80",
+        "allocation_percentage must be in [0.0, 100.0]",
+        "end_date must be null or a date on or after start_date",
+        "status must be one of: pending, active, completed, cancelled",
+        "A developer may not have overlapping active allocations exceeding 100% of their availability_hours (enforced at application layer, warned at data layer)"
+      ]
+    },
+    {
+      "name": "MatchScore",
+      "table": "match_scores",
+      "description": "Persisted computed match scores for developer–project pairs. Stores all five sub-scores required by AC-03. Used as a cache to serve developer dashboard recommendations and support re-optimization detection. Links to the DimensionWeightConfig used at computation time for AC-04 traceability.",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID."
+        },
+        {
+          "name": "developer_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "foreign_key": {
+              "references_table": "developer_profiles",
+              "references_column": "id",
+              "on_delete": "CASCADE"
+            }
+          },
+          "description": "FK to DeveloperProfile. Cascade-deleted when developer profile is deleted (AC-12)."
+        },
+        {
+          "name": "project_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "foreign_key": {
+              "references_table": "project_profiles",
+              "references_column": "id",
+              "on_delete": "CASCADE"
+            }
+          },
+          "description": "FK to ProjectProfile."
+        },
+        {
+          "name": "match_score",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 6
+          },
+          "description": "Composite match score [0.0, 1.0] computed as the weighted sum of the five sub-scores using the linked DimensionWeightConfig. The primary output of the matching engine (AC-03)."
+        },
+        {
+          "name": "skill_score",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 6
+          },
+          "description": "Skill similarity sub-score [0.0, 1.0] computed via cosine similarity between developer_skill_embeddings and project_skill_embeddings (or structured tag intersection in fallback mode). Satisfies the skill dimension of AC-03."
+        },
+        {
+          "name": "workstyle_score",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 6
+          },
+          "description": "Work-style similarity sub-score [0.0, 1.0] comparing DeveloperProfile.work_style to ProjectProfile.team_structure and workload_intensity. Satisfies the workstyle dimension of AC-03."
+        },
+        {
+          "name": "motivation_score",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 6
+          },
+          "description": "Motivation alignment sub-score [0.0, 1.0] aligning DeveloperProfile.motivation_vector to ProjectProfile.innovation_level and growth_opportunities. A score below 0.3 triggers burnout_risk_score >= 0.7 (AC-08). Satisfies the motivation dimension of AC-03."
+        },
+        {
+          "name": "timezone_score",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 6
+          },
+          "description": "Timezone compatibility sub-score [0.0, 1.0] evaluating overlap between DeveloperProfile.timezone and ProjectProfile.timezone_overlap. Satisfies the timezone dimension of AC-03."
+        },
+        {
+          "name": "growth_score",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 6
+          },
+          "description": "Growth-path alignment sub-score [0.0, 1.0] matching DeveloperProfile.career_goals against ProjectProfile.growth_opportunities. Satisfies the growth dimension of AC-03."
+        },
+        {
+          "name": "dimension_weight_config_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "foreign_key": {
+              "references_table": "dimension_weight_configs",
+              "references_column": "id",
+              "on_delete": "RESTRICT"
+            }
+          },
+          "description": "FK to the DimensionWeightConfig active at the time this score was computed. Enables traceability: re-running with a different config produces a different composite score (AC-04)."
+        },
+        {
+          "name": "computed_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp when the match score was computed."
+        },
+        {
+          "name": "fallback_mode",
+          "type": "boolean",
+          "constraints": {
+            "nullable": false,
+            "default": false
+          },
+          "description": "True when skill_score was computed using structured attribute fallback (skill tag intersection) because the vector store (Qdrant) was unavailable. Clients should treat fallback scores as approximate."
+        },
+        {
+          "name": "explanation_text",
+          "type": "text",
+          "constraints": {
+            "nullable": true,
+            "min_length": 50
+          },
+          "description": "Cached Claude-generated explanation for this match. NULL until the explanation endpoint is called. >= 50 characters when populated (AC-05)."
+        },
+        {
+          "name": "explanation_risks",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "Cached Claude-generated risks array for this match. Non-empty array of strings when populated (AC-05).",
+          "schema": {
+            "type": "array",
+            "items": "string"
+          }
+        },
+        {
+          "name": "explanation_growth_potential",
+          "type": "text",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "Cached Claude-generated growth_potential string for this match (AC-05)."
+        },
+        {
+          "name": "explanation_cached_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "UTC timestamp when the explanation was cached. Used to enforce explanation cache TTL (configurable, default 24 hours)."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "constraints": {
+            "nullable": false,
+            "default": true
+          },
+          "description": "True for the most recent score for this (developer_id, project_id) pair. Set to false when a newer score is computed. Allows historical score retention for audit while enabling efficient current-score queries."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_match_scores_developer_project_current",
+          "columns": ["developer_id", "project_id", "is_current"],
+          "type": "btree",
+          "note": "Primary lookup: current score for a developer–project pair."
+        },
+        {
+          "name": "idx_match_scores_developer_current",
+          "columns": ["developer_id", "is_current", "match_score"],
+          "type": "btree",
+          "note": "Developer dashboard: rank top-N projects for a developer by current match score."
+        },
+        {
+          "name": "idx_match_scores_project_current",
+          "columns": ["project_id", "is_current", "match_score"],
+          "type": "btree",
+          "note": "Project view: rank top-N developers for a project."
+        }
+      ],
+      "pii_fields": [],
+      "validation_rules": [
+        "All six score fields (match_score, skill_score, workstyle_score, motivation_score, timezone_score, growth_score) must be in [0.0, 1.0]",
+        "match_score must equal the weighted sum of the five sub-scores using the referenced DimensionWeightConfig weights (validated at application layer)",
+        "All five sub-scores must be present; no score may be null (prohibition on skill-only matching, architecture constraint)",
+        "dimension_weight_config_id must reference an existing DimensionWeightConfig record"
+      ]
+    },
+    {
+      "name": "BenchRiskScore",
+      "table": "bench_risk_scores",
+      "description": "Stores computed bench risk scores per developer. A score >= 0.7 indicates the developer's current project ends within 2 weeks and they have no active follow-on allocation (AC-07). Refreshed on allocation change or project end_date change.",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID."
+        },
+        {
+          "name": "developer_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "foreign_key": {
+              "references_table": "developer_profiles",
+              "references_column": "id",
+              "on_delete": "CASCADE"
+            }
+          },
+          "description": "FK to DeveloperProfile. Cascade-deleted as part of GDPR deletion workflow (AC-12)."
+        },
+        {
+          "name": "risk_score",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 6
+          },
+          "description": "Bench risk score [0.0, 1.0]. Value >= 0.7 when developer's active project end date is within 14 days and no follow-on allocation is recorded. Returned by GET /developers/{id}/bench-risk (AC-07)."
+        },
+        {
+          "name": "computed_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp when this score was computed. Audit trail for score history."
+        },
+        {
+          "name": "days_until_project_end",
+          "type": "integer",
+          "constraints": {
+            "nullable": true,
+            "min": 0
+          },
+          "description": "Number of days between the computation date and the developer's nearest active project end_date. NULL if developer has no active allocations with a defined end date."
+        },
+        {
+          "name": "triggering_project_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": true,
+            "foreign_key": {
+              "references_table": "project_profiles",
+              "references_column": "id",
+              "on_delete": "SET NULL"
+            }
+          },
+          "description": "FK to the project whose end date produced this risk score. NULL when risk is driven by absence of allocation rather than a specific project end date."
+        },
+        {
+          "name": "trigger_reason",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "max_length": 512
+          },
+          "description": "Human-readable description of why this bench risk score was computed at this value. Examples: 'Project PROJ-001 ends in 8 days with no follow-on allocation', 'Developer has no active allocation'."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "constraints": {
+            "nullable": false,
+            "default": true
+          },
+          "description": "True for the most recent bench risk score for this developer. Set to false when a newer computation replaces it."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_bench_risk_developer_current",
+          "columns": ["developer_id", "is_current"],
+          "type": "btree",
+          "note": "Primary lookup: current bench risk score for a developer."
+        },
+        {
+          "name": "idx_bench_risk_score_current",
+          "columns": ["risk_score", "is_current"],
+          "type": "btree",
+          "note": "Manager dashboard: find all developers with bench_risk_score >= 0.7 (AC-10)."
+        }
+      ],
+      "pii_fields": [],
+      "validation_rules": [
+        "risk_score must be in [0.0, 1.0]",
+        "is_current=true must be unique per developer_id (enforced via partial unique index at application layer)",
+        "trigger_reason must be a non-empty string"
+      ]
+    },
+    {
+      "name": "BurnoutRiskScore",
+      "table": "burnout_risk_scores",
+      "description": "Stores computed burnout risk scores per developer. Score >= 0.7 is triggered by either: (1) allocated_hours_per_week summed across active allocations exceeds DeveloperProfile.availability_hours, OR (2) the developer's best-matched project motivation_score falls below 0.3. Both trigger conditions are evaluated independently (AC-08).",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID."
+        },
+        {
+          "name": "developer_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "foreign_key": {
+              "references_table": "developer_profiles",
+              "references_column": "id",
+              "on_delete": "CASCADE"
+            }
+          },
+          "description": "FK to DeveloperProfile. Cascade-deleted as part of GDPR deletion workflow (AC-12)."
+        },
+        {
+          "name": "risk_score",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 6
+          },
+          "description": "Burnout risk score [0.0, 1.0]. >= 0.7 when either trigger condition is active. Returned by GET /developers/{id}/burnout-risk (AC-08)."
+        },
+        {
+          "name": "computed_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp when this score was computed."
+        },
+        {
+          "name": "over_allocation_triggered",
+          "type": "boolean",
+          "constraints": {
+            "nullable": false,
+            "default": false
+          },
+          "description": "True when burnout was triggered by Trigger Condition 1: total allocated_hours_per_week across active allocations exceeds DeveloperProfile.availability_hours (AC-08)."
+        },
+        {
+          "name": "low_motivation_triggered",
+          "type": "boolean",
+          "constraints": {
+            "nullable": false,
+            "default": false
+          },
+          "description": "True when burnout was triggered by Trigger Condition 2: best-matched project motivation_score for this developer is below 0.3 (AC-08)."
+        },
+        {
+          "name": "total_allocated_hours",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0
+          },
+          "description": "Snapshot of the developer's total allocated hours per week across all active allocations at the time of computation. Used for over-allocation comparison."
+        },
+        {
+          "name": "availability_hours_snapshot",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0
+          },
+          "description": "Snapshot of DeveloperProfile.availability_hours at the time of computation. Preserves the comparison baseline for audit purposes."
+        },
+        {
+          "name": "best_motivation_score",
+          "type": "number",
+          "constraints": {
+            "nullable": true,
+            "min": 0.0,
+            "max": 1.0
+          },
+          "description": "The highest motivation_score across all active project allocations for this developer at computation time. NULL if developer has no active allocations or no match scores exist. < 0.3 triggers low_motivation_triggered=true (AC-08)."
+        },
+        {
+          "name": "trigger_reason",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "max_length": 1024
+          },
+          "description": "Human-readable explanation of the risk computation. Example: 'Developer allocated 52h/week against 40h availability AND best motivation score is 0.18 (threshold: 0.3)'."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "constraints": {
+            "nullable": false,
+            "default": true
+          },
+          "description": "True for the most recent burnout risk score for this developer. Set to false when superseded."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_burnout_risk_developer_current",
+          "columns": ["developer_id", "is_current"],
+          "type": "btree"
+        },
+        {
+          "name": "idx_burnout_risk_score_current",
+          "columns": ["risk_score", "is_current"],
+          "type": "btree",
+          "note": "Manager dashboard: find all developers with burnout_risk_score >= 0.7 (AC-10)."
+        }
+      ],
+      "pii_fields": [],
+      "validation_rules": [
+        "risk_score must be in [0.0, 1.0]",
+        "risk_score >= 0.7 must hold when over_allocation_triggered=true OR low_motivation_triggered=true",
+        "at least one of over_allocation_triggered or low_motivation_triggered must be true when risk_score >= 0.7",
+        "best_motivation_score must be in [0.0, 1.0] when non-null"
+      ]
+    },
+    {
+      "name": "DimensionWeightConfig",
+      "table": "dimension_weight_configs",
+      "description": "Admin-configurable weights for the five matching dimensions. All five weights must be non-negative and sum to 1.0 ± 0.001. No single weight may exceed the configured cap (default 0.6). Only one config record is active at a time. Every change is recorded in WeightConfigAuditLog for governance (RISK-06, AC-04).",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID."
+        },
+        {
+          "name": "skill_weight",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 4
+          },
+          "description": "Weight applied to skill_score in composite match_score calculation. Must be in [0.0, 1.0] and <= configured maximum_single_weight cap (default 0.6)."
+        },
+        {
+          "name": "workstyle_weight",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 4
+          },
+          "description": "Weight applied to workstyle_score in composite match_score calculation."
+        },
+        {
+          "name": "motivation_weight",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 4
+          },
+          "description": "Weight applied to motivation_score in composite match_score calculation."
+        },
+        {
+          "name": "timezone_weight",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 4
+          },
+          "description": "Weight applied to timezone_score in composite match_score calculation."
+        },
+        {
+          "name": "growth_weight",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "min": 0.0,
+            "max": 1.0,
+            "max_decimal_places": 4
+          },
+          "description": "Weight applied to growth_score in composite match_score calculation."
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "constraints": {
+            "nullable": false,
+            "default": false
+          },
+          "description": "True for the single currently active weight configuration. Only one record may have is_active=true at any time. When a new config is activated, the previous active config's is_active is set to false atomically in the same transaction."
+        },
+        {
+          "name": "maximum_single_weight",
+          "type": "number",
+          "constraints": {
+            "nullable": false,
+            "default": 0.6,
+            "min": 0.0,
+            "max": 1.0
+          },
+          "description": "Governance cap: no individual dimension weight may exceed this value. Rejects weight configurations that encode discriminatory bias via extreme single-dimension dominance (RISK-06). Default 0.6."
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "constraints": {
+            "nullable": true,
+            "max_length": 1024
+          },
+          "description": "Optional rationale for this weight configuration, provided by the admin at the time of change."
+        },
+        {
+          "name": "created_by",
+          "type": "uuid",
+          "constraints": {
+            "nullable": true,
+            "foreign_key": {
+              "references_table": "user_accounts",
+              "references_column": "id",
+              "on_delete": "SET NULL"
+            }
+          },
+          "description": "FK to the admin UserAccount who created this configuration. SET NULL if the admin account is deleted."
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of configuration creation."
+        }
+      ],
+      "seed_data": {
+        "description": "Default active configuration inserted on first migration run.",
+        "record": {
+          "skill_weight": 0.30,
+          "workstyle_weight": 0.20,
+          "motivation_weight": 0.20,
+          "timezone_weight": 0.15,
+          "growth_weight": 0.15,
+          "is_active": true,
+          "maximum_single_weight": 0.60,
+          "notes": "Default balanced weight configuration. Sum = 1.0."
+        }
+      },
+      "indexes": [
+        {
+          "name": "idx_dimension_weight_configs_is_active",
+          "columns": ["is_active"],
+          "type": "btree",
+          "note": "Fast lookup of the single active config."
+        }
+      ],
+      "pii_fields": [],
+      "validation_rules": [
+        "skill_weight + workstyle_weight + motivation_weight + timezone_weight + growth_weight must equal 1.0 ± 0.001",
+        "each individual weight must be in [0.0, maximum_single_weight]; requests exceeding the cap are rejected with HTTP 422",
+        "all weights must be non-negative",
+        "only one record may have is_active=true at any time; enforced via partial unique index",
+        "weight changes are written to WeightConfigAuditLog in the same transaction"
+      ]
+    },
+    {
+      "name": "WeightConfigAuditLog",
+      "table": "weight_config_audit_logs",
+      "description": "Immutable audit log for dimension weight configuration changes. Records who changed weights, from what values, to what values, and when. Visible in admin dashboard for governance (RISK-06). Append-only: no UPDATE or DELETE permitted on this table.",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID."
+        },
+        {
+          "name": "new_config_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "foreign_key": {
+              "references_table": "dimension_weight_configs",
+              "references_column": "id",
+              "on_delete": "RESTRICT"
+            }
+          },
+          "description": "FK to the newly activated DimensionWeightConfig. RESTRICT prevents deletion of a config that has an audit log entry."
+        },
+        {
+          "name": "previous_config_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": true,
+            "foreign_key": {
+              "references_table": "dimension_weight_configs",
+              "references_column": "id",
+              "on_delete": "SET NULL"
+            }
+          },
+          "description": "FK to the previous active DimensionWeightConfig that was superseded. NULL for the very first configuration."
+        },
+        {
+          "name": "changed_by",
+          "type": "uuid",
+          "constraints": {
+            "nullable": true,
+            "foreign_key": {
+              "references_table": "user_accounts",
+              "references_column": "id",
+              "on_delete": "SET NULL"
+            }
+          },
+          "description": "FK to the admin UserAccount who made the change. SET NULL if the admin account is deleted."
+        },
+        {
+          "name": "old_skill_weight",
+          "type": "number",
+          "constraints": { "nullable": true, "min": 0.0, "max": 1.0 },
+          "description": "Previous skill_weight value. NULL for the initial configuration."
+        },
+        {
+          "name": "old_workstyle_weight",
+          "type": "number",
+          "constraints": { "nullable": true, "min": 0.0, "max": 1.0 },
+          "description": "Previous workstyle_weight value."
+        },
+        {
+          "name": "old_motivation_weight",
+          "type": "number",
+          "constraints": { "nullable": true, "min": 0.0, "max": 1.0 },
+          "description": "Previous motivation_weight value."
+        },
+        {
+          "name": "old_timezone_weight",
+          "type": "number",
+          "constraints": { "nullable": true, "min": 0.0, "max": 1.0 },
+          "description": "Previous timezone_weight value."
+        },
+        {
+          "name": "old_growth_weight",
+          "type": "number",
+          "constraints": { "nullable": true, "min": 0.0, "max": 1.0 },
+          "description": "Previous growth_weight value."
+        },
+        {
+          "name": "new_skill_weight",
+          "type": "number",
+          "constraints": { "nullable": false, "min": 0.0, "max": 1.0 },
+          "description": "New skill_weight value after the change."
+        },
+        {
+          "name": "new_workstyle_weight",
+          "type": "number",
+          "constraints": { "nullable": false, "min": 0.0, "max": 1.0 },
+          "description": "New workstyle_weight value after the change."
+        },
+        {
+          "name": "new_motivation_weight",
+          "type": "number",
+          "constraints": { "nullable": false, "min": 0.0, "max": 1.0 },
+          "description": "New motivation_weight value after the change."
+        },
+        {
+          "name": "new_timezone_weight",
+          "type": "number",
+          "constraints": { "nullable": false, "min": 0.0, "max": 1.0 },
+          "description": "New timezone_weight value after the change."
+        },
+        {
+          "name": "new_growth_weight",
+          "type": "number",
+          "constraints": { "nullable": false, "min": 0.0, "max": 1.0 },
+          "description": "New growth_weight value after the change."
+        },
+        {
+          "name": "change_reason",
+          "type": "text",
+          "constraints": {
+            "nullable": true,
+            "max_length": 1024
+          },
+          "description": "Optional human-readable rationale for the weight change, sourced from DimensionWeightConfig.notes."
+        },
+        {
+          "name": "changed_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp when the change occurred."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_weight_audit_changed_at",
+          "columns": ["changed_at"],
+          "type": "btree",
+          "note": "Ordered display in admin dashboard."
+        }
+      ],
+      "pii_fields": [],
+      "append_only": true,
+      "validation_rules": [
+        "No UPDATE or DELETE operations are permitted on this table; enforced via application-layer policy and PostgreSQL row-level security if available",
+        "changed_at is assigned by the server; clients must not supply it"
+      ]
+    },
+    {
+      "name": "ConsentRecord",
+      "table": "consent_records",
+      "description": "Tracks lawful basis and consent status for each processing activity performed on a developer's personal data. Required by GDPR. The ETL pipeline checks ConsentRecord before processing any personal data (RISK-04, AC-12). Supports PII deletion workflow by identifying all processing activities associated with a developer.",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID."
+        },
+        {
+          "name": "developer_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "foreign_key": {
+              "references_table": "developer_profiles",
+              "references_column": "id",
+              "on_delete": "CASCADE"
+            }
+          },
+          "description": "FK to DeveloperProfile. Cascade-deleted as part of GDPR PII deletion workflow (AC-12)."
+        },
+        {
+          "name": "processing_activity",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "enum": [
+              "hr_profile_ingestion",
+              "git_signal_extraction",
+              "slack_signal_extraction",
+              "jira_signal_extraction",
+              "matching_engine",
+              "risk_scoring",
+              "profile_enrichment_claude",
+              "vector_embedding_storage",
+              "manager_dashboard_display"
+            ]
+          },
+          "description": "The specific data processing activity for which this consent/lawful basis applies. Each activity requires its own ConsentRecord. Slack signal extraction requires explicit developer consent (RISK-04)."
+        },
+        {
+          "name": "lawful_basis",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "enum": [
+              "consent",
+              "contract",
+              "legitimate_interest",
+              "legal_obligation"
+            ]
+          },
+          "description": "GDPR lawful basis for this processing activity. Must be documented before any processing begins. 'consent' requires an explicit affirmative action from the developer; 'contract' applies to processing necessary to fulfill employment contract; 'legitimate_interest' applies to risk scoring and matching."
+        },
+        {
+          "name": "consent_status",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "enum": ["pending", "granted", "revoked", "not_required"],
+            "default": "pending"
+          },
+          "description": "Current consent status. 'not_required' used when lawful_basis != 'consent'. ETL pipeline blocks processing when status != 'granted' AND lawful_basis == 'consent'."
+        },
+        {
+          "name": "consented_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "UTC timestamp when the developer explicitly granted consent. NULL when lawful_basis != 'consent' or consent has not yet been given."
+        },
+        {
+          "name": "consent_method",
+          "type": "string",
+          "constraints": {
+            "nullable": true,
+            "enum": ["ui_checkbox", "email_confirmation", "api_explicit", "admin_override"]
+          },
+          "description": "Method by which consent was recorded. Required when consent_status='granted' and lawful_basis='consent'. NULL for non-consent lawful bases."
+        },
+        {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "UTC timestamp when consent was revoked. Non-NULL only when consent_status='revoked'. Revocation triggers processing halt for this activity."
+        },
+        {
+          "name": "revocation_reason",
+          "type": "string",
+          "constraints": {
+            "nullable": true,
+            "max_length": 1024
+          },
+          "description": "Optional human-readable reason for consent revocation. Used for internal tracking."
+        },
+        {
+          "name": "data_sources",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": false,
+            "default": "[]"
+          },
+          "description": "Array of data source identifiers covered by this consent record. E.g., ['slack:team-engineering', 'git:github.com/org/repo']. Supports granular consent for specific sources.",
+          "schema": {
+            "type": "array",
+            "items": "string"
+          }
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of ConsentRecord creation."
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of last update. Updated via trigger."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_consent_records_developer_activity",
+          "columns": ["developer_id", "processing_activity"],
+          "type": "btree",
+          "note": "ETL pipeline consent lookup: check consent status before processing."
+        },
+        {
+          "name": "idx_consent_records_developer_id",
+          "columns": ["developer_id"],
+          "type": "btree",
+          "note": "Retrieve all consent records for a developer (GDPR right-of-access and deletion)."
+        }
+      ],
+      "pii_fields": [],
+      "validation_rules": [
+        "processing_activity must be one of the defined enum values",
+        "lawful_basis must be one of: consent, contract, legitimate_interest, legal_obligation",
+        "consent_status must be one of: pending, granted, revoked, not_required",
+        "consented_at must be non-null when consent_status='granted' and lawful_basis='consent'",
+        "consent_method must be non-null when consent_status='granted' and lawful_basis='consent'",
+        "revoked_at must be non-null when consent_status='revoked'",
+        "ETL pipeline must not process personal data when consent_status is not 'granted' and lawful_basis is 'consent'"
+      ]
+    },
+    {
+      "name": "PiiDeletionJob",
+      "table": "pii_deletion_jobs",
+      "description": "Tracks the lifecycle of a GDPR PII deletion request from initiation to completion. Ensures the 72-hour SLA is met (AC-12). The deletion job performs: (1) set DeveloperProfile.is_deleted=true and return HTTP 404 immediately; (2) hard-delete PII columns in all relational tables; (3) delete embeddings from Qdrant; (4) update derived records; (5) confirm completion. Escalation alert fires at 60 hours if not complete.",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID for the deletion job."
+        },
+        {
+          "name": "developer_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": true,
+            "note": "Initially set to the DeveloperProfile.id. Set to NULL after the developer profile is hard-deleted to maintain the job record for audit purposes without retaining the FK reference."
+          },
+          "description": "Reference to the developer whose data is being deleted. NOT a FK (set nullable to survive profile deletion). The developer_id value is retained for audit until the job record itself is purged per retention policy."
+        },
+        {
+          "name": "developer_email_hash",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "max_length": 128
+          },
+          "description": "SHA-256 hash of the developer's email address at the time of deletion request. Retained in the audit record to identify the deleted individual without storing PII. Not reversible."
+        },
+        {
+          "name": "requested_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp when the deletion request was received via DELETE /developers/{id}."
+        },
+        {
+          "name": "deadline_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false
+          },
+          "description": "UTC deadline for full deletion completion (requested_at + 72 hours). SLA deadline per GDPR requirement and AC-12."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "enum": ["pending", "soft_deleted", "relational_deleted", "vector_deleted", "complete", "failed", "escalated"],
+            "default": "pending"
+          },
+          "description": "Current job status. Progression: pending → soft_deleted (is_deleted=true set, returns 404) → relational_deleted (PII hard-deleted from relational store) → vector_deleted (embeddings removed from Qdrant) → complete. Failed and escalated are terminal error states."
+        },
+        {
+          "name": "soft_deleted_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "UTC timestamp when DeveloperProfile.is_deleted was set to true. Marks the point after which GET /developers/{id} returns HTTP 404."
+        },
+        {
+          "name": "relational_deleted_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "UTC timestamp when all PII columns were hard-deleted from PostgreSQL."
+        },
+        {
+          "name": "vector_deleted_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "UTC timestamp when all developer embeddings were confirmed deleted from Qdrant."
+        },
+        {
+          "name": "completed_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "UTC timestamp when the deletion job reached 'complete' status. Must be before deadline_at to meet SLA."
+        },
+        {
+          "name": "requested_by",
+          "type": "uuid",
+          "constraints": {
+            "nullable": true,
+            "foreign_key": {
+              "references_table": "user_accounts",
+              "references_column": "id",
+              "on_delete": "SET NULL"
+            }
+          },
+          "description": "FK to the UserAccount who submitted the deletion request (could be the developer themselves, an admin, or a GDPR officer). SET NULL if the requesting account is deleted."
+        },
+        {
+          "name": "escalation_sent_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "UTC timestamp when an escalation alert was sent to admin because the deletion job was not complete at the 60-hour warning threshold."
+        },
+        {
+          "name": "error_details",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "Structured error details if any deletion step failed. Contains: { step: string, error_message: string, retry_count: integer }.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "step": { "type": "string" },
+              "error_message": { "type": "string" },
+              "retry_count": { "type": "integer", "min": 0 }
+            }
+          }
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_pii_deletion_jobs_status",
+          "columns": ["status"],
+          "type": "btree",
+          "note": "Find pending/in-progress deletion jobs."
+        },
+        {
+          "name": "idx_pii_deletion_jobs_deadline",
+          "columns": ["deadline_at", "status"],
+          "type": "btree",
+          "note": "SLA monitoring: find jobs approaching 60-hour escalation window."
+        }
+      ],
+      "pii_fields": [],
+      "validation_rules": [
+        "deadline_at must equal requested_at + INTERVAL '72 hours'",
+        "status transitions must follow the defined progression: pending → soft_deleted → relational_deleted → vector_deleted → complete",
+        "completed_at must be populated when status='complete'",
+        "developer_email_hash must be a valid SHA-256 hex string"
+      ]
+    },
+    {
+      "name": "GdprAuditLog",
+      "table": "gdpr_audit_logs",
+      "description": "Immutable append-only log of GDPR-relevant events: deletion requests, deletions completed, consent changes, right-of-access requests. Required for GDPR accountability documentation. No UPDATE or DELETE permitted.",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "enum": [
+              "deletion_requested",
+              "deletion_soft_complete",
+              "deletion_relational_complete",
+              "deletion_vector_complete",
+              "deletion_fully_complete",
+              "deletion_failed",
+              "deletion_escalated",
+              "consent_granted",
+              "consent_revoked",
+              "data_access_requested",
+              "data_access_fulfilled"
+            ]
+          },
+          "description": "The type of GDPR event recorded."
+        },
+        {
+          "name": "developer_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": true,
+            "note": "Not a FK; stored as a plain UUID that may not resolve to an existing developer_profiles row (by design, since the profile may be deleted)."
+          },
+          "description": "The developer whose data the event pertains to. May be NULL if the developer_id cannot be determined at event time."
+        },
+        {
+          "name": "deletion_job_id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": true,
+            "note": "Not enforced as FK to allow the audit record to survive job record deletion."
+          },
+          "description": "Reference to the PiiDeletionJob record associated with this event. Populated for deletion-related events."
+        },
+        {
+          "name": "performed_by",
+          "type": "uuid",
+          "constraints": {
+            "nullable": true,
+            "foreign_key": {
+              "references_table": "user_accounts",
+              "references_column": "id",
+              "on_delete": "SET NULL"
+            }
+          },
+          "description": "FK to the UserAccount who triggered this event. NULL for system-triggered events."
+        },
+        {
+          "name": "details",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "Event-specific structured details. For deletion events: { deletion_job_id: uuid, steps_completed: string[] }. For consent events: { processing_activity: string, lawful_basis: string }. For access events: { data_categories: string[] }."
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false,
+            "default": "NOW()"
+          },
+          "description": "UTC timestamp of event occurrence. Immutable after insertion."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_gdpr_audit_developer_id",
+          "columns": ["developer_id"],
+          "type": "btree"
+        },
+        {
+          "name": "idx_gdpr_audit_event_type",
+          "columns": ["event_type", "created_at"],
+          "type": "btree"
+        }
+      ],
+      "pii_fields": [],
+      "append_only": true,
+      "validation_rules": [
+        "No UPDATE or DELETE operations permitted on this table",
+        "created_at assigned by the server; clients must not supply it"
+      ]
+    },
+    {
+      "name": "ETLRunLog",
+      "table": "etl_run_logs",
+      "description": "Records each ETL pipeline batch run for admin monitoring dashboard. Captures run outcome, record counts, and error details. Used by admin dashboard pipeline monitoring view (AC-04 admin panel requirement).",
+      "primary_key": ["id"],
+      "fields": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "constraints": {
+            "nullable": false,
+            "unique": true,
+            "primary_key": true,
+            "generated": "gen_random_uuid()"
+          },
+          "description": "Server-assigned UUID."
+        },
+        {
+          "name": "source_type",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "enum": ["hr", "git", "jira", "slack", "all"]
+          },
+          "description": "The data source type this run ingested from."
+        },
+        {
+          "name": "trigger_type",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "enum": ["scheduled", "manual_admin"],
+            "default": "scheduled"
+          },
+          "description": "Whether this run was scheduled or triggered manually by an admin from the dashboard."
+        },
+        {
+          "name": "triggered_by",
+          "type": "uuid",
+          "constraints": {
+            "nullable": true,
+            "foreign_key": {
+              "references_table": "user_accounts",
+              "references_column": "id",
+              "on_delete": "SET NULL"
+            }
+          },
+          "description": "FK to the admin UserAccount who triggered a manual run. NULL for scheduled runs."
+        },
+        {
+          "name": "run_started_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": false
+          },
+          "description": "UTC timestamp when the ETL run began."
+        },
+        {
+          "name": "run_completed_at",
+          "type": "timestamp with time zone",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "UTC timestamp when the ETL run finished (success, partial failure, or failure). NULL while running."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "constraints": {
+            "nullable": false,
+            "enum": ["running", "success", "partial_failure", "failed"],
+            "default": "running"
+          },
+          "description": "Run outcome status."
+        },
+        {
+          "name": "records_processed",
+          "type": "integer",
+          "constraints": {
+            "nullable": false,
+            "default": 0,
+            "min": 0
+          },
+          "description": "Total number of records successfully processed and upserted in this run."
+        },
+        {
+          "name": "records_skipped",
+          "type": "integer",
+          "constraints": {
+            "nullable": false,
+            "default": 0,
+            "min": 0
+          },
+          "description": "Total number of records skipped (e.g., duplicates or records lacking consent)."
+        },
+        {
+          "name": "records_failed",
+          "type": "integer",
+          "constraints": {
+            "nullable": false,
+            "default": 0,
+            "min": 0
+          },
+          "description": "Total number of records that failed processing. Non-zero value combined with status='success' produces status='partial_failure'."
+        },
+        {
+          "name": "error_details",
+          "type": "jsonb",
+          "constraints": {
+            "nullable": true
+          },
+          "description": "Array of error entries for failed records: [{ record_id_hash: string, error_type: string, message: string }]. Maximum 1000 entries stored; excess errors are summarized.",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "record_id_hash": { "type": "string" },
+                "error_type": { "type": "string" },
+                "message": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "name": "source_file_hash",
+          "type": "string",
+          "constraints": {
+            "nullable": true,
+            "max_length": 128
+          },
+          "description": "SHA-256 hash of the ingested source file. Used for change detection and deduplication of re-submitted files."
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_etl_run_logs_run_started_at",
+          "columns": ["run_started_at"],
+          "type": "btree",
+          "note": "Admin dashboard sorted display of recent ETL runs."
+        },
+        {
+          "name": "idx_etl_run_logs_status",
+          "columns": ["status"],
+          "type": "btree"
+        }
+      ],
+      "pii_fields": [],
+      "validation_rules": [
+        "status must be one of: running, success, partial_failure, failed",
+        "run_completed_at must be null when status='running'",
+        "records_processed, records_skipped, records_failed must all be non-negative integers"
+      ]
+    }
+  ],
+  "deletion_workflow": {
+    "description": "GDPR PII deletion workflow triggered by DELETE /developers/{id}. Designed to complete within the 72-hour regulatory SLA (AC-12). The workflow is an async background job recorded in PiiDeletionJob.",
+    "sla_hours": 72,
+    "escalation_threshold_hours": 60,
+    "steps": [
+      {
+        "step": 1,
+        "name": "Initiate and Soft Delete",
+        "description": "On receipt of DELETE /developers/{id}: (1) create a PiiDeletionJob record with status='pending' and deadline_at = NOW() + 72h, (2) write GdprAuditLog entry for deletion_requested, (3) set DeveloperProfile.is_deleted=true so GET /developers/{id} returns HTTP 404 immediately. Status transitions to 'soft_deleted'.",
+        "tables_affected": ["developer_profiles", "pii_deletion_jobs", "gdpr_audit_logs"]
+      },
+      {
+        "step": 2,
+        "name": "Relational PII Hard Delete",
+        "description": "Async job hard-deletes: (1) DeveloperProfile row (all PII columns including full_name and email ciphertext removed), (2) ConsentRecord rows for this developer (CASCADE), (3) BenchRiskScore rows (CASCADE), (4) BurnoutRiskScore rows (CASCADE), (5) MatchScore rows (CASCADE), (6) Allocation rows (CASCADE), (7) RefreshToken rows for associated UserAccount (CASCADE). Updates developer_profile_id to NULL on UserAccount. Status transitions to 'relational_deleted'.",
+        "tables_affected": ["developer_profiles", "consent_records", "bench_risk_scores", "burnout_risk_scores", "match_scores", "allocations", "refresh_tokens", "user_accounts"]
+      },
+      {
+        "step": 3,
+        "name": "Vector Store Deletion",
+        "description": "Async job deletes all Qdrant vectors with developer_id payload matching the deleted developer from: developer_skill_embeddings collection and developer_behavioral_embeddings collection. Confirms deletion via point existence check. Status transitions to 'vector_deleted'.",
+        "collections_affected": ["developer_skill_embeddings", "developer_behavioral_embeddings"]
+      },
+      {
+        "step": 4,
+        "name": "Confirm and Close",
+        "description": "Post-deletion verification: performs GET /developers/{id} check (must return 404) and Qdrant absence check (must return 0 points). Writes GdprAuditLog entry for deletion_fully_complete. Sets PiiDeletionJob.status='complete' and completed_at=NOW().",
+        "tables_affected": ["pii_deletion_jobs", "gdpr_audit_logs"]
+      }
+    ],
+    "escalation": "If PiiDeletionJob.status is not 'complete' at 60 hours after requested_at, an escalation alert is emitted to admin and PiiDeletionJob.escalation_sent_at is recorded.",
+    "retained_data_after_deletion": [
+      "PiiDeletionJob record (no PII, only developer_email_hash and job metadata)",
+      "GdprAuditLog entries (no PII, only event metadata and developer_id)",
+      "WeightConfigAuditLog entries (no developer PII)",
+      "ETLRunLog entries (no individual developer data)"
+    ]
+  },
+  "consent_tracking": {
+    "description": "Consent and lawful basis management per GDPR Article 6. All processing activities require a ConsentRecord with a documented lawful basis before personal data is processed.",
+    "activities_requiring_consent": [
+      "slack_signal_extraction"
+    ],
+    "activities_with_legitimate_interest": [
+      "matching_engine",
+      "risk_scoring",
+      "manager_dashboard_display"
+    ],
+    "activities_with_contract_basis": [
+      "hr_profile_ingestion",
+      "jira_signal_extraction",
+      "profile_enrichment_claude",
+      "vector_embedding_storage"
+    ],
+    "activities_with_legitimate_interest_or_consent": [
+      "git_signal_extraction"
+    ],
+    "etl_consent_check": "Before processing any record in the ETL pipeline, the pipeline queries ConsentRecord for the developer_id and processing_activity combination. If consent_status != 'granted' and lawful_basis == 'consent', the record is skipped and logged in ETLRunLog.records_skipped."
+  },
+  "match_score_computation": {
+    "description": "Reference specification for how the five sub-scores are computed and aggregated. Informs the developer-agent implementation of the matching engine.",
+    "formula": "match_score = (skill_weight * skill_score) + (workstyle_weight * workstyle_score) + (motivation_weight * motivation_score) + (timezone_weight * timezone_score) + (growth_weight * growth_score)",
+    "sub_score_methods": {
+      "skill_score": "Cosine similarity between developer_skill_embeddings vector and project_skill_embeddings vector. Fallback: Jaccard similarity of skill name sets when vector store is unavailable.",
+      "workstyle_score": "Structured field comparison: DeveloperProfile.work_style vs ProjectProfile.team_structure and workload_intensity. Weighted categorical matching of location_preference, collaboration_style, and autonomy_level.",
+      "motivation_score": "Dot product between DeveloperProfile.motivation_vector dimension scores and ProjectProfile innovation_level and growth_opportunities encoded as a matching motivation vector.",
+      "timezone_score": "Overlap hours computation: calculates working-hours overlap between DeveloperProfile.timezone working hours window and ProjectProfile.timezone_overlap required windows. Score = overlap_hours / min(required_overlap_hours, 8).",
+      "growth_score": "Cosine similarity between developer_behavioral_embeddings (career_goals component) and project_behavioral_embeddings (growth_opportunities component)."
+    },
+    "weight_application": "Active DimensionWeightConfig is loaded at match request time. Weight sum is validated to be 1.0 ± 0.001 before applying to sub-scores. The dimension_weight_config_id used is recorded on the MatchScore row for traceability (AC-04).",
+    "constraint": "All five sub-scores must contribute to every composite score. A match computed without all five dimensions is a system failure per architecture constraint."
+  }
+}

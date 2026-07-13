@@ -1,0 +1,64 @@
+{
+  "id": "ADR-001",
+  "title": "Vector Database Selection",
+  "status": "accepted",
+  "context": "The multi-dimensional matching engine must perform approximate nearest-neighbor (ANN) similarity search over high-dimensional embeddings representing 10,000+ developer and project profiles. Skill similarity scoring (skill_score) is a synchronous component of every match request, which must meet a p95 end-to-end latency of 500ms under 1,000 concurrent users (AC-03, AC-11). Vector query latency must therefore be well under 100ms to leave headroom for the remaining computation steps. RISK-07 explicitly calls out that high-dimensional embeddings for 10,000+ profiles may exceed query latency budgets or incur unexpected cloud cost, requiring early benchmarking. The selected store must also support GDPR-compliant deletion of individual developer embeddings (AC-12) and at-rest encryption of vector data. Three candidate solutions were evaluated: Qdrant (self-hosted open-source), Pinecone (managed SaaS), and pgvector (PostgreSQL extension). Selection criteria: ANN query latency at scale, operational cost model, GDPR deletion support, filtering capabilities, and operational complexity.",
+  "options_considered": [
+    {
+      "name": "Qdrant (self-hosted, open-source)",
+      "pros": [
+        "Open-source with no per-query licensing cost; predictable cost model at 10,000+ profiles with high query volume",
+        "HNSW index provides sub-50ms ANN query latency at 10,000 vectors in benchmark conditions",
+        "Payload-level filtering allows scoping similarity searches to specific embedding types (developer vs project) without a separate collection per entity type",
+        "Native support for point deletion by ID, enabling GDPR-compliant removal of individual developer embeddings within the 72-hour SLA",
+        "At-rest encryption configurable at the storage layer",
+        "REST HTTP API and official Python SDK align with the FastAPI/Python 3.12 runtime stack",
+        "Self-hosted deployment eliminates data-residency risk for GDPR EU compliance",
+        "Active open-source community; supports gRPC for higher throughput if needed",
+        "Supports collection snapshots for backup and disaster recovery"
+      ],
+      "cons": [
+        "Requires operational effort to deploy and maintain (Docker Compose for development, Kubernetes StatefulSet for production)",
+        "Horizontal sharding for collections beyond 10M vectors requires Qdrant cluster configuration",
+        "No serverless option; capacity planning required for peak load",
+        "On-call team must be prepared to handle Qdrant-specific failure modes (e.g., WAL corruption, OOM on large HNSW builds)"
+      ]
+    },
+    {
+      "name": "Pinecone (managed SaaS)",
+      "pros": [
+        "Fully managed service with no deployment or operational overhead",
+        "Serverless tier available; automatic scaling without capacity planning",
+        "Fast provisioning; minimal time-to-first-query",
+        "SLA-backed availability and managed upgrades"
+      ],
+      "cons": [
+        "Per-query and per-vector pricing escalates significantly at 10,000+ profiles under high query volume; total cost of ownership exceeds self-hosted alternatives at production scale",
+        "Data must be sent to and stored on Pinecone infrastructure; GDPR data-residency compliance requires explicit EU region configuration and contractual data processing agreements",
+        "Vendor lock-in: Pinecone uses a proprietary API; migration away requires re-indexing all vectors",
+        "Additional WAN round-trip latency (10-50ms) versus a co-located self-hosted instance",
+        "Rate limits on free/starter plans can interfere with ETL batch upsert jobs"
+      ]
+    },
+    {
+      "name": "pgvector (PostgreSQL extension)",
+      "pros": [
+        "Integrated with the existing PostgreSQL 16 relational store; no additional infrastructure component",
+        "ACID transactional guarantees; vector upsert and relational updates can be atomic",
+        "Zero incremental infrastructure cost; simplifies deployment and backup procedures",
+        "SQL-based filtering via WHERE clauses is straightforward",
+        "PII deletion is automatically covered by the GDPR deletion workflow that already hard-deletes the developer row"
+      ],
+      "cons": [
+        "IVFFlat index (pgvector's primary ANN index) has significantly higher query latency than HNSW at 10,000+ vectors, especially with high concurrent load; p95 latency risk for the 500ms SLA is material",
+        "PostgreSQL query planner is not optimized for vector workloads; plan quality degrades with large result sets",
+        "HNSW support was added in pgvector 0.5.0 but remains less mature than purpose-built implementations",
+        "Vector index build time for 10,000+ vectors can lock the table, causing write pauses during re-indexing",
+        "Adding vector workload to the primary relational store increases connection pool contention and memory pressure on the same instance"
+      ]
+    }
+  ],
+  "decision": "Qdrant is selected as the vector store for all developer and project profile embeddings. Qdrant will be deployed as a Docker container (development) and a Kubernetes StatefulSet (production), co-located in the same network as the API server to minimize round-trip latency. The HNSW index will be configured with m=16, ef_construction=200, and ef=128 as the initial parameters. Two collections will be created: 'developer_embeddings' and 'project_embeddings'. Each point will carry a developer_id or project_id payload field to enable ID-based deletion for GDPR compliance. Embedding vectors will use 1536 dimensions (consistent with standard sentence-transformer or OpenAI-compatible embedding models). The vector store is separate from the relational store (PostgreSQL) to avoid resource contention. Qdrant's REST HTTP API and Python SDK will be used by the matching engine and ETL pipeline. Benchmarking against the criteria defined below is required before the production release milestone.",
+  "consequences": "Positive: ANN query latency with HNSW index is expected to remain below 50ms at p95 for 10,000 developer embeddings, leaving 450ms budget for the remaining match computation steps and satisfying the 500ms end-to-end SLA (AC-03, AC-11). Open-source licensing eliminates per-query cost escalation at scale (addressing RISK-07 cost dimension). Payload-level filtering enables efficient scoping of similarity searches without cross-collection joins. Point deletion by ID enables deterministic GDPR deletion with immediate effect (AC-12). Self-hosted deployment ensures data residency in the operator's chosen region, satisfying GDPR EU requirements without third-party data processing agreements for the vector layer. Negative: Operational overhead requires the engineering team to maintain Qdrant deployments, monitor WAL and memory usage, and handle upgrades. Qdrant-specific failure mode (vector store unavailability) requires the matching engine to implement a fallback to structured attribute-based skill scoring (as defined in the failure_modes section of architecture.json). A benchmarking plan must be executed before production launch: (1) generate 12,000 synthetic developer embedding vectors at 1536 dimensions; (2) insert into Qdrant with HNSW index (m=16, ef_construction=200); (3) run 1,000 concurrent ANN search queries with ef=128 and payload filter on entity_type='developer'; (4) measure p50, p95, p99 latency; (5) verify p95 < 100ms; (6) repeat with payload filters to confirm no material latency increase; (7) test point deletion latency; (8) compare p95 latency to pgvector HNSW baseline on same hardware. Benchmark results must be recorded before the production release gate. If p95 exceeds 100ms at 12,000 vectors, HNSW parameters (ef, m) must be tuned before release.",
+  "created_at": "2026-06-26T00:00:00Z"
+}

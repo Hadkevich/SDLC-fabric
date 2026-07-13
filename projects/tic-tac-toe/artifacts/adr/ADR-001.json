@@ -1,0 +1,35 @@
+{
+  "id": "ADR-001",
+  "title": "Use vanilla HTML/CSS/JS with no build tooling",
+  "status": "accepted",
+  "context": "The tic-tac-toe app is a simple local two-player game with no backend, no data persistence, and no external integrations. The user explicitly requested keeping it simple and deployable by opening index.html in a browser.",
+  "options_considered": [
+    {
+      "name": "Vanilla HTML/CSS/JS (no tooling)",
+      "pros": [
+        "Zero dependencies and no build step",
+        "Opens directly in any browser via file:// protocol",
+        "Trivial to audit and maintain",
+        "Fully satisfies the stated constraints"
+      ],
+      "cons": [
+        "No module bundling (single global scope for game.js)",
+        "No type safety"
+      ]
+    },
+    {
+      "name": "React + Vite",
+      "pros": [
+        "Component model, easy state management"
+      ],
+      "cons": [
+        "Requires Node.js, npm install, and a build step",
+        "Over-engineered for a 3-file project",
+        "Contradicts the 'keep it simple' constraint"
+      ]
+    }
+  ],
+  "decision": "Use a single index.html, style.css, and game.js with no frameworks or build tooling. All game logic lives in game.js as a self-contained script. State is held in module-level variables.",
+  "consequences": "The app is trivially deployable: open index.html in any modern browser. No npm, no bundler, no server required. Trade-off is a single global JS scope, which is acceptable for a project of this size.",
+  "created_at": "2026-06-24T00:05:30Z"
+}

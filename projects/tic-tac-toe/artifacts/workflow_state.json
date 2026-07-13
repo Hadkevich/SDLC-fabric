@@ -1,0 +1,79 @@
+{
+  "spec_version": "v1",
+  "workflow_id": "518df25b-ec93-4aa8-ad24-0607ca12e281",
+  "current_stage": "complete",
+  "max_retries": 3,
+  "created_at": "2026-06-24T00:00:00Z",
+  "updated_at": "2026-06-24T00:20:00Z",
+  "stages": {
+    "requirement_ingestion": {
+      "status": "success",
+      "attempt": 1,
+      "agent": "product-agent",
+      "started_at": "2026-06-24T00:01:00Z",
+      "completed_at": "2026-06-24T00:02:00Z",
+      "artifact_refs": ["artifacts/requirements.json"]
+    },
+    "task_decomposition": {
+      "status": "success",
+      "attempt": 1,
+      "agent": "planner-agent",
+      "started_at": "2026-06-24T00:03:00Z",
+      "completed_at": "2026-06-24T00:04:00Z",
+      "artifact_refs": ["artifacts/workplan.json"]
+    },
+    "planning_architecture": {
+      "status": "success",
+      "attempt": 1,
+      "agent": "architect-agent",
+      "started_at": "2026-06-24T00:05:00Z",
+      "completed_at": "2026-06-24T00:07:00Z",
+      "artifact_refs": [
+        "artifacts/architecture.json",
+        "artifacts/api-contracts.json",
+        "artifacts/data-model.json",
+        "artifacts/adr/ADR-001.json"
+      ]
+    },
+    "code_generation": {
+      "status": "success",
+      "attempt": 1,
+      "agent": "developer-agent",
+      "started_at": "2026-06-24T00:08:00Z",
+      "completed_at": "2026-06-24T00:12:00Z",
+      "artifact_refs": [
+        "projects/tic-tac-toe/index.html",
+        "projects/tic-tac-toe/style.css",
+        "projects/tic-tac-toe/game.js",
+        "artifacts/code_spec.json"
+      ]
+    },
+    "code_review": {
+      "status": "success",
+      "attempt": 1,
+      "agent": "reviewer-agent",
+      "started_at": "2026-06-24T00:13:00Z",
+      "completed_at": "2026-06-24T00:14:00Z",
+      "artifact_refs": ["artifacts/review_report.json"]
+    },
+    "testing_validation": {
+      "status": "success",
+      "attempt": 1,
+      "agent": "qa-agent",
+      "started_at": "2026-06-24T00:15:00Z",
+      "completed_at": "2026-06-24T00:18:00Z",
+      "artifact_refs": [
+        "artifacts/test_plan.json",
+        "projects/tic-tac-toe/tests/game.test.js"
+      ]
+    },
+    "deployment": {
+      "status": "success",
+      "attempt": 1,
+      "agent": "devops-agent",
+      "started_at": "2026-06-24T00:19:00Z",
+      "completed_at": "2026-06-24T00:20:00Z",
+      "artifact_refs": ["artifacts/release_report.json"]
+    }
+  }
+}

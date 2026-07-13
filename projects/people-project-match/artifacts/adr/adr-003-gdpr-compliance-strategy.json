@@ -1,0 +1,55 @@
+{
+  "id": "ADR-003",
+  "title": "GDPR Compliance Strategy",
+  "status": "accepted",
+  "context": "The platform ingests, stores, and processes personal data about developers including skills, work style, motivation vectors, career goals, behavioral signals extracted from Git activity logs, Jira task exports, and Slack message exports. This data is subject to GDPR (EU Regulation 2016/679). The system constraint mandates: (a) personal data must be encrypted at rest; (b) processing must have a documented lawful basis; (c) verified PII deletion requests must be fulfilled within 72 hours (AC-12). RISK-04 specifically calls out that extracting behavioral signals from Slack messages requires documented lawful basis and explicit user consent — failure to obtain consent before ingestion constitutes a GDPR violation. The GDPR compliance strategy must cover: encryption at rest for all PII fields in both relational and vector storage, lawful basis documentation per processing activity, consent management for Slack message ingestion, and a deterministic 72-hour PII deletion SLA enforced by an auditable automated workflow. Three encryption strategies were evaluated, and the overall compliance architecture is defined in this ADR.",
+  "options_considered": [
+    {
+      "name": "Application-layer AES-256 field-level encryption (Python cryptography library + secrets manager)",
+      "pros": [
+        "PII fields are encrypted before they leave the application process; data is protected even if a raw database backup is accessed directly",
+        "Fine-grained: only PII columns are encrypted, allowing non-PII fields (match scores, risk scores, timestamps) to remain queryable in plaintext without decryption overhead",
+        "Encryption keys stored in a secrets manager (AWS Secrets Manager or HashiCorp Vault) are separated from the data; key rotation does not require changing database configuration",
+        "Audit trail for key access is provided by the secrets manager",
+        "Language-native Fernet symmetric encryption is well-tested and straightforward to implement in Python 3.12",
+        "Compatible with GDPR 'encryption as appropriate technical measure' (Article 32) and 'encryption as a safeguard enabling data transfer' requirements"
+      ],
+      "cons": [
+        "Application must manage key retrieval on every read of an encrypted field, adding a secrets-manager round-trip latency (mitigated by caching decrypted keys in memory for a short TTL)",
+        "Encrypted columns cannot be indexed for SQL equality or range queries; searching by encrypted PII fields requires application-layer decryption then filtering, which is acceptable since profiles are retrieved by primary key (UUID)",
+        "Key rotation requires re-encrypting all rows containing the old key; this must be a planned maintenance operation"
+      ]
+    },
+    {
+      "name": "PostgreSQL Transparent Data Encryption (TDE) / disk-level encryption only",
+      "pros": [
+        "No application code changes required; encryption is transparent to all queries",
+        "Protects data at rest from physical disk theft or unauthorized backup access",
+        "Zero query performance overhead for read/write operations"
+      ],
+      "cons": [
+        "Data is in plaintext within the database engine once the disk is decrypted; a SQL injection or privileged DB user can read all PII in clear text",
+        "Does not satisfy the intent of GDPR Article 32 for high-risk personal data categories (behavioral profiling)",
+        "Does not provide column-level granularity; all data is equally protected or unprotected",
+        "Provides no protection against insider threats with database access credentials"
+      ]
+    },
+    {
+      "name": "PostgreSQL pgcrypto extension for column-level encryption",
+      "pros": [
+        "Encryption performed within PostgreSQL using pgcrypto functions; keys can be passed as query parameters",
+        "No separate secrets manager dependency for encryption operations",
+        "Compatible with existing PostgreSQL 16 deployment"
+      ],
+      "cons": [
+        "Keys passed in SQL queries appear in PostgreSQL logs and pg_stat_activity views, creating key exposure risk",
+        "Key management is less secure than a dedicated secrets manager; keys must still be stored somewhere in the application",
+        "pgcrypto's pgp_sym_encrypt/decrypt functions are slower than application-layer AES and add database CPU load",
+        "Less portable than application-layer encryption if the database is migrated"
+      ]
+    }
+  ],
+  "decision": "Adopt application-layer AES-256 field-level encryption (Python cryptography library, Fernet symmetric encryption) for all PII columns in the PostgreSQL relational store. Encryption keys are stored in and retrieved from a secrets manager (AWS Secrets Manager in production; environment variables in development). Keys are cached in application memory for a configurable TTL (default 5 minutes) to reduce secrets-manager round-trip overhead. Disk-level encryption is applied as an additional layer at the PostgreSQL host level. Vector embeddings in Qdrant are considered potentially re-identifiable and are encrypted at rest using Qdrant's built-in storage encryption. Lawful basis is documented per data source in the ConsentRecord table as follows: (1) Structured DeveloperProfile fields entered directly by the developer or HR — lawful basis: Legitimate Interest (Article 6(1)(f)) with a Legitimate Interest Assessment (LIA) on file; (2) Git activity log signals — lawful basis: Legitimate Interest (work performance in scope of employment contract), LIA required; (3) Jira/task-tracker data — lawful basis: Legitimate Interest (project delivery in scope of employment contract), LIA required; (4) Slack message export signals — lawful basis: Explicit Consent (Article 6(1)(a)), requiring a recorded opt-in consent action from each developer before any Slack data is processed. Consent management for Slack ingestion: the ConsentRecord table stores a record per developer per processing_activity with fields: developer_id, processing_activity (enum: direct_profile, git_signals, jira_signals, slack_signals), lawful_basis (enum: legitimate_interest, explicit_consent), consent_obtained_at (nullable timestamp), consent_revoked_at (nullable timestamp), and is_active (boolean). Before the ETL pipeline processes any Slack export record for a developer, it calls the GDPR service to check whether a valid active ConsentRecord exists for processing_activity='slack_signals' with is_active=true. If no valid record exists, the developer's Slack records are skipped and the skip is logged. Consent revocation triggers: (a) setting is_active=false and recording consent_revoked_at; (b) enqueuing deletion of all Slack-derived signals from the developer's profile. 72-hour PII deletion SLA: DELETE /developers/{id} (authenticated, developer may delete own record, admin may delete any record) creates a DeletionJob record in the relational store with status=pending and deadline=request_time+72h. The job executor performs: (1) immediately set developer record status=deletion_pending and return HTTP 404 for any subsequent GET /developers/{id} (relational record soft-deleted immediately, hard-delete of PII columns within job execution); (2) hard-delete all PII columns from the DeveloperProfile row; (3) delete developer vector embeddings from Qdrant by developer_id; (4) nullify developer_id FK references in Allocation, BenchRiskScore, BurnoutRiskScore, MatchResult, and ConsentRecord tables; (5) record DeletionJob status=completed with completed_at timestamp. An escalation alert is sent to the admin dashboard if job status != completed at request_time+60h. All deletion events are written to an immutable GDPRAuditLog table.",
+  "consequences": "Positive: Application-layer AES-256 encryption ensures PII is protected even against raw database access or backup file compromise, satisfying GDPR Article 32 and the system constraint on encryption at rest. Documented lawful basis per processing activity creates a defensible compliance posture and is stored in machine-readable form in the ConsentRecord table, enabling automated pre-processing consent checks in the ETL pipeline. Slack ingestion gated on explicit consent ensures RISK-04 is addressed: the ETL pipeline cannot ingest Slack behavioral signals for a developer without a recorded consent record, preventing inadvertent GDPR violations. The 72-hour SLA is enforced by an automated deletion job with an escalation alert at 60 hours, providing a 12-hour buffer for manual remediation if the job fails. Hard-deleting PII columns and immediately returning HTTP 404 satisfies AC-12 from both a regulatory and automated test perspective. Negative: Application-layer encryption adds implementation complexity; developers must use the encryption utilities consistently for all PII writes and reads — a code review gate must enforce this. Key rotation requires a planned re-encryption operation for all existing PII rows; this must be documented in the operational runbook. Consent management for Slack adds a pre-processing check in the ETL pipeline; missing or expired consent records will silently skip records, which must be visible in the admin pipeline monitoring dashboard to avoid silent data gaps. The deletion job executor is an asynchronous background process that must itself be monitored for failures; a stuck or crashed executor could jeopardize the 72-hour SLA. The DeletionJob escalation alert at 60 hours provides a safety net but requires admin attention and operational response capability.",
+  "created_at": "2026-06-26T00:00:00Z"
+}

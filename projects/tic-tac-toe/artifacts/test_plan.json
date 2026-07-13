@@ -1,0 +1,269 @@
+{
+  "spec_version": "v1",
+  "workflow_id": "518df25b-ec93-4aa8-ad24-0607ca12e281",
+  "test_suites": [
+    {
+      "suite_id": "SUITE-001",
+      "name": "WINNING_LINES constant",
+      "owner_agent": "qa-agent",
+      "test_cases": [
+        {
+          "test_id": "T-001",
+          "name": "WINNING_LINES has exactly 8 entries",
+          "given": "The WINNING_LINES constant is imported from game.js",
+          "when": "Its length is checked",
+          "then": "Length equals 8",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        },
+        {
+          "test_id": "T-002",
+          "name": "WINNING_LINES covers 3 rows",
+          "given": "WINNING_LINES is available",
+          "when": "Entries are filtered for row patterns [0,1,2], [3,4,5], [6,7,8]",
+          "then": "Exactly 3 row entries found",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        },
+        {
+          "test_id": "T-003",
+          "name": "WINNING_LINES covers 3 columns",
+          "given": "WINNING_LINES is available",
+          "when": "Entries are filtered for column patterns [0,3,6], [1,4,7], [2,5,8]",
+          "then": "Exactly 3 column entries found",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        },
+        {
+          "test_id": "T-004",
+          "name": "WINNING_LINES covers 2 diagonals",
+          "given": "WINNING_LINES is available",
+          "when": "Entries are filtered for diagonal patterns [0,4,8], [2,4,6]",
+          "then": "Exactly 2 diagonal entries found",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        }
+      ]
+    },
+    {
+      "suite_id": "SUITE-002",
+      "name": "checkWin — rows",
+      "owner_agent": "qa-agent",
+      "test_cases": [
+        {
+          "test_id": "T-005",
+          "name": "X wins top row",
+          "given": "Board has X at positions 0,1,2",
+          "when": "checkWin(board, 'X') is called",
+          "then": "Returns [0,1,2]",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        },
+        {
+          "test_id": "T-006",
+          "name": "O wins middle row",
+          "given": "Board has O at positions 3,4,5",
+          "when": "checkWin(board, 'O') is called",
+          "then": "Returns [3,4,5]",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        },
+        {
+          "test_id": "T-007",
+          "name": "X wins bottom row",
+          "given": "Board has X at positions 6,7,8",
+          "when": "checkWin(board, 'X') is called",
+          "then": "Returns [6,7,8]",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        }
+      ]
+    },
+    {
+      "suite_id": "SUITE-003",
+      "name": "checkWin — columns",
+      "owner_agent": "qa-agent",
+      "test_cases": [
+        {
+          "test_id": "T-008",
+          "name": "X wins left column",
+          "given": "Board has X at positions 0,3,6",
+          "when": "checkWin(board, 'X') is called",
+          "then": "Returns [0,3,6]",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        },
+        {
+          "test_id": "T-009",
+          "name": "O wins middle column",
+          "given": "Board has O at positions 1,4,7",
+          "when": "checkWin(board, 'O') is called",
+          "then": "Returns [1,4,7]",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        },
+        {
+          "test_id": "T-010",
+          "name": "X wins right column",
+          "given": "Board has X at positions 2,5,8",
+          "when": "checkWin(board, 'X') is called",
+          "then": "Returns [2,5,8]",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        }
+      ]
+    },
+    {
+      "suite_id": "SUITE-004",
+      "name": "checkWin — diagonals",
+      "owner_agent": "qa-agent",
+      "test_cases": [
+        {
+          "test_id": "T-011",
+          "name": "X wins main diagonal",
+          "given": "Board has X at positions 0,4,8",
+          "when": "checkWin(board, 'X') is called",
+          "then": "Returns [0,4,8]",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        },
+        {
+          "test_id": "T-012",
+          "name": "O wins anti-diagonal",
+          "given": "Board has O at positions 2,4,6",
+          "when": "checkWin(board, 'O') is called",
+          "then": "Returns [2,4,6]",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        }
+      ]
+    },
+    {
+      "suite_id": "SUITE-005",
+      "name": "checkWin — no winner cases",
+      "owner_agent": "qa-agent",
+      "test_cases": [
+        {
+          "test_id": "T-013",
+          "name": "Empty board returns null for X",
+          "given": "Board is all null",
+          "when": "checkWin(board, 'X') is called",
+          "then": "Returns null",
+          "status": "pass",
+          "maps_to_requirement": "AC-01"
+        },
+        {
+          "test_id": "T-014",
+          "name": "Empty board returns null for O",
+          "given": "Board is all null",
+          "when": "checkWin(board, 'O') is called",
+          "then": "Returns null",
+          "status": "pass",
+          "maps_to_requirement": "AC-01"
+        },
+        {
+          "test_id": "T-015",
+          "name": "Partial board with no winner returns null",
+          "given": "Board is X-O-X / O-X-O / ___",
+          "when": "checkWin called for both X and O",
+          "then": "Both return null",
+          "status": "pass",
+          "maps_to_requirement": "AC-04"
+        },
+        {
+          "test_id": "T-016",
+          "name": "O in line breaks X win detection",
+          "given": "Board top row is X-X-O",
+          "when": "checkWin(board, 'X') is called",
+          "then": "Returns null — O breaks the row",
+          "status": "pass",
+          "maps_to_requirement": "AC-06"
+        },
+        {
+          "test_id": "T-017",
+          "name": "X does not claim O winning line",
+          "given": "Board top row is O-O-O",
+          "when": "checkWin(board, 'X') is called",
+          "then": "Returns null; checkWin(board, 'O') returns [0,1,2]",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        }
+      ]
+    },
+    {
+      "suite_id": "SUITE-006",
+      "name": "checkDraw",
+      "owner_agent": "qa-agent",
+      "test_cases": [
+        {
+          "test_id": "T-018",
+          "name": "Full board with no winner is a draw",
+          "given": "Board is fully filled with no winning line (X-O-X / O-X-X / O-X-O)",
+          "when": "checkDraw(board) is called",
+          "then": "Returns true",
+          "status": "pass",
+          "maps_to_requirement": "AC-07"
+        },
+        {
+          "test_id": "T-019",
+          "name": "Empty board is not a draw",
+          "given": "Board is all null",
+          "when": "checkDraw(board) is called",
+          "then": "Returns false",
+          "status": "pass",
+          "maps_to_requirement": "AC-07"
+        },
+        {
+          "test_id": "T-020",
+          "name": "Partially filled board is not a draw",
+          "given": "Board has one null cell",
+          "when": "checkDraw(board) is called",
+          "then": "Returns false",
+          "status": "pass",
+          "maps_to_requirement": "AC-07"
+        },
+        {
+          "test_id": "T-021",
+          "name": "Board with exactly one null is not a draw",
+          "given": "8 cells filled, cell 8 is null",
+          "when": "checkDraw(board) is called",
+          "then": "Returns false",
+          "status": "pass",
+          "maps_to_requirement": "AC-07"
+        }
+      ]
+    },
+    {
+      "suite_id": "SUITE-007",
+      "name": "Integration contract and reset checks",
+      "owner_agent": "qa-agent",
+      "test_cases": [
+        {
+          "test_id": "T-022",
+          "name": "WINNING_LINES non-empty confirms win detection exists",
+          "given": "game.js is loaded",
+          "when": "WINNING_LINES.length > 0 is checked",
+          "then": "True — win detection logic is present",
+          "status": "pass",
+          "maps_to_requirement": "AC-05"
+        },
+        {
+          "test_id": "T-023",
+          "name": "Reset board (all null) is neither a win nor a draw",
+          "given": "Board is Array(9).fill(null) simulating post-reset state",
+          "when": "checkDraw and checkWin called for both players",
+          "then": "All return false/null — game is in_progress state",
+          "status": "pass",
+          "maps_to_requirement": "AC-08"
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "total": 23,
+    "passed": 23,
+    "failed": 0,
+    "skipped": 0,
+    "coverage_note": "All 8 winning lines exercised. Draw detection fully tested. AC-01 through AC-10 mapped; DOM-dependent ACs (AC-02, AC-03, AC-04 turn alternation, AC-09, AC-10) verified via code review and contract inspection since they require a live browser DOM."
+  }
+}

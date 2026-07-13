@@ -1,0 +1,70 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "FixRequest",
+    "description": "The error-context package the orchestrator writes when a gate fails and the failure is routed backward to a responsible agent for self-healing (SPEC §8.3). Written to artifacts/fix_request.json. The target agent must address only the listed error_log items against original_goal_refs, without expanding scope.",
+    "type": "object",
+    "required": [
+        "spec_version",
+        "fix_request_id",
+        "workflow_id",
+        "target_task",
+        "target_agent",
+        "source_stage",
+        "remediation_attempt",
+        "error_log",
+        "directive"
+    ],
+    "additionalProperties": false,
+    "properties": {
+        "spec_version": { "type": "string", "const": "v1" },
+        "fix_request_id": { "type": "string" },
+        "workflow_id": { "type": "string" },
+        "target_task": {
+            "description": "task_id of the workplan task that is re-run in fix mode.",
+            "type": "string"
+        },
+        "target_agent": {
+            "description": "Agent that owns the fix. Must match a `name:` in .claude/agents/.",
+            "type": "string",
+            "enum": [
+                "product-agent",
+                "planner-agent",
+                "architect-agent",
+                "developer-agent",
+                "reviewer-agent",
+                "qa-agent",
+                "devops-agent"
+            ]
+        },
+        "source_stage": {
+            "description": "Stage whose gate flagged the failure (where the error was detected).",
+            "type": "string"
+        },
+        "remediation_attempt": {
+            "description": "1-based self-heal counter for the target task. Bounded by max_heal.",
+            "type": "integer",
+            "minimum": 1
+        },
+        "original_goal_refs": {
+            "description": "Pointers to the source of truth (e.g. requirements.json) so the fix stays aligned.",
+            "type": "array",
+            "items": { "type": "string" }
+        },
+        "broken_artifact_refs": {
+            "description": "The artifacts/source the target produced that need correcting.",
+            "type": "array",
+            "items": { "type": "string" }
+        },
+        "error_log": {
+            "description": "Raw evaluator output: blocking issues, failed-test summaries, gate messages.",
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 1
+        },
+        "directive": {
+            "description": "Strict, fixed instruction telling the target what it may and may not change.",
+            "type": "string"
+        },
+        "created_at": { "type": "string", "format": "date-time" }
+    }
+}

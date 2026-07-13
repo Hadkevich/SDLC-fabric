@@ -1,0 +1,60 @@
+{
+  "id": "ADR-002",
+  "title": "Claude API Integration Pattern",
+  "status": "accepted",
+  "context": "Two distinct features depend on the Anthropic Claude API: (1) Profile enrichment — accepting raw CV text, Git activity logs, and Slack message exports and returning a structured DeveloperProfile JSON with behavioral trait extraction (AC-06); (2) Match explanation generation — producing per-match structured output containing match_score, explanation (>=50 characters), risks (non-empty array), and growth_potential for every valid match request (AC-05). These two use cases have fundamentally different latency profiles: profile enrichment is a data-transformation job that may take 3-15 seconds per document and is not user-interactive, while match explanation is invoked synchronously during a user-facing match request that must return within 500ms (AC-03). RISK-03 identifies Claude API dependency as critical: API outages or rate-limiting can breach the 500ms SLA or halt enrichment jobs. The requirements mandate: (a) the Claude API is the designated AI layer — no alternative LLM substitution without explicit product decision; (b) all AI outputs must include a human-readable explanation — opaque structured responses are rejected; (c) retry with exponential backoff for transient errors; (d) circuit breaker returning HTTP 503 with Retry-After on outage. Three integration patterns were evaluated: fully synchronous, fully asynchronous via queue, and a hybrid model.",
+  "options_considered": [
+    {
+      "name": "Fully synchronous blocking integration",
+      "pros": [
+        "Simple implementation — single code path per feature, no queue infrastructure",
+        "Result immediately available in the HTTP response",
+        "Easy to reason about error handling and tracing",
+        "No polling or callback mechanism required"
+      ],
+      "cons": [
+        "Profile enrichment calls (3-15 seconds) would block the HTTP request thread, violating the 500ms SLA and degrading server throughput under concurrent load",
+        "Claude API rate-limiting (HTTP 429) causes immediate user-facing errors with no graceful queue absorption",
+        "An API outage causes all enrichment and explanation endpoints to fail immediately with no fallback serving strategy",
+        "No mechanism to batch or de-duplicate enrichment requests; each HTTP call triggers a new Claude API call regardless of cache state",
+        "Under load, exhausted Claude rate limits cascade into Matching Engine latency breaches because explanation calls block match response threads"
+      ]
+    },
+    {
+      "name": "Fully asynchronous queue-based integration for all Claude calls",
+      "pros": [
+        "All Claude calls decoupled from HTTP request threads; no SLA risk from Claude latency",
+        "Queue absorbs rate-limit bursts; worker pops tasks at a controlled rate",
+        "Retry logic centralized in the worker; callers receive immediate HTTP 202 acknowledgement",
+        "Natural backpressure mechanism; enrichment and explanation jobs compete for worker capacity without affecting API server throughput"
+      ],
+      "cons": [
+        "Match explanation results are not immediately available for the synchronous match endpoint; the explanation field cannot be included in the match response without a polling or callback flow, degrading user experience",
+        "Requires additional infrastructure: task queue (e.g., Celery + Redis or RQ) and worker processes",
+        "Match explanation polling adds round-trips and latency uncertainty for the developer dashboard, complicating frontend UX",
+        "Async explanation delivery does not satisfy AC-05's implicit expectation that explanation is returned with the match response"
+      ]
+    },
+    {
+      "name": "Hybrid: async queue for profile enrichment, synchronous with circuit breaker and cache for match explanations",
+      "pros": [
+        "Enrichment is never inline with an HTTP request; POST /enrich/profile returns HTTP 202 with a job_id immediately, satisfying throughput requirements",
+        "Explanation is attempted synchronously with a strict internal timeout (400ms), allowing it to be included in the match response when Claude responds quickly",
+        "Explanation cache (keyed by developer_id + project_id) serves cached results on subsequent identical requests, reducing Claude API call volume and protecting against rate limits",
+        "Circuit breaker (3 consecutive failures in 60s) opens and triggers degraded_mode: true in explanation responses, so match scoring continues unimpeded — the 500ms SLA for POST /matches/{developer_id}/{project_id} is never dependent on Claude",
+        "Enrichment queue supports exponential backoff retries (up to 5 retries, cap 10 minutes) transparent to the caller",
+        "Rate-limit handling: explanation falls back to cache; enrichment re-queues respecting Retry-After header",
+        "Separation of concerns: enrichment worker and explanation path can be tuned and scaled independently"
+      ],
+      "cons": [
+        "Two distinct integration patterns within the same claude-ai-client library increases code surface area",
+        "Requires task queue infrastructure (Celery-compatible worker + broker) for the enrichment path",
+        "Cache invalidation for explanation results must be managed: stale explanations should be evicted when profile or project data changes",
+        "Polling endpoint for enrichment job status adds an additional API surface to document and maintain"
+      ]
+    }
+  ],
+  "decision": "Adopt the Hybrid integration pattern: asynchronous queue-based execution for profile enrichment, and synchronous execution with circuit breaker, timeout guard, and response cache for match explanation generation. Specifically: (1) Profile enrichment — POST /enrich/profile enqueues a job and returns HTTP 202 with a job_id. A background worker (Celery or equivalent) dequeues and calls Claude API. On success, the structured DeveloperProfile fields are written to the relational store and vector re-embedding is triggered. On transient failure, exponential backoff retry (base 5s, multiplier 2, jitter ±20%, max 5 retries, cap 600s). On non-retryable failure, record is marked requires_manual_review. Job status is available via GET /enrich/profile/{job_id}. (2) Match explanation — POST /matches/{developer_id}/{project_id}/explain calls Claude API synchronously with a 400ms internal timeout. Cache lookup (keyed by developer_id + project_id hash, default TTL 30 minutes, stored in relational store) is checked first; cache hit returns immediately. On timeout or 5xx, if a cached explanation exists it is returned with cache_hit: true; otherwise the response includes degraded_mode: true and a minimal placeholder explanation, ensuring the endpoint always returns HTTP 200. Circuit breaker on the claude-ai-client opens after 3 consecutive failures within 60 seconds, returning all subsequent explanation requests from cache or degraded mode until the breaker resets. HTTP 429 rate-limit responses from Claude honor the Retry-After header; explanation falls back to cache; enrichment jobs are re-queued. The match scoring endpoint (POST /matches/{developer_id}/{project_id}) does NOT call Claude and is never gated on Claude availability, protecting the 500ms SLA. All Claude API call outcomes (latency, HTTP status, cache hit/miss, circuit breaker state) are logged for observability and surfaced in the admin dashboard.",
+  "consequences": "Positive: The 500ms p95 SLA for match scoring is fully decoupled from Claude API availability and latency, resolving RISK-03's primary threat vector. Profile enrichment throughput is bounded by the worker pool size and Claude rate limits without degrading user-facing API latency. Explanation cache reduces Claude API call volume under repeated requests for the same developer-project pair, reducing both cost and rate-limit exposure. Circuit breaker prevents cascading failures when Claude experiences outages. Degraded mode allows the developer dashboard to render matches with a 'explanation temporarily unavailable' message rather than blocking or erroring. Negative: Two integration patterns (sync + async) add complexity to the claude-ai-client library. Task queue infrastructure (broker + worker) must be provisioned, monitored, and included in failure mode coverage. Enrichment results are not immediately available after profile upload — the ETL pipeline and profile enrichment flow must communicate job_id and completion status to the admin dashboard. Cache TTL configuration requires tuning: too short reduces cache benefit; too long serves stale explanations after profile changes. The polling endpoint for enrichment job status must be rate-limited to prevent abuse. Explanation cache invalidation must be triggered on DeveloperProfile or ProjectProfile updates to prevent stale explanations from persisting beyond the profile change.",
+  "created_at": "2026-06-26T00:00:00Z"
+}

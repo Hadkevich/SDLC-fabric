@@ -1,0 +1,79 @@
+{
+  "spec_version": "v1",
+  "workflow_id": "518df25b-ec93-4aa8-ad24-0607ca12e281",
+  "environment": "local",
+  "artifact_ref": "projects/tic-tac-toe/",
+  "deploy_command": "open projects/tic-tac-toe/index.html",
+  "health_checks": [
+    {
+      "name": "index.html file exists and is non-empty",
+      "expected": "File present, size > 0",
+      "actual": "Present, 1369 bytes",
+      "status": "pass"
+    },
+    {
+      "name": "style.css file exists and is non-empty",
+      "expected": "File present, size > 0",
+      "actual": "Present, 1968 bytes",
+      "status": "pass"
+    },
+    {
+      "name": "game.js file exists and is non-empty",
+      "expected": "File present, size > 0",
+      "actual": "Present, 5297 bytes",
+      "status": "pass"
+    },
+    {
+      "name": "index.html links style.css",
+      "expected": "href=\"style.css\" present",
+      "actual": "Found",
+      "status": "pass"
+    },
+    {
+      "name": "index.html links game.js",
+      "expected": "src=\"game.js\" present",
+      "actual": "Found",
+      "status": "pass"
+    },
+    {
+      "name": "index.html contains #board element",
+      "expected": "id=\"board\" present",
+      "actual": "Found",
+      "status": "pass"
+    },
+    {
+      "name": "index.html contains #status element",
+      "expected": "id=\"status\" present",
+      "actual": "Found",
+      "status": "pass"
+    },
+    {
+      "name": "index.html contains #reset-btn element",
+      "expected": "id=\"reset-btn\" present",
+      "actual": "Found",
+      "status": "pass"
+    },
+    {
+      "name": "index.html contains exactly 9 .cell divs",
+      "expected": "9 elements with class=\"cell\"",
+      "actual": "9 found",
+      "status": "pass"
+    },
+    {
+      "name": "game.js exports checkWin, checkDraw, WINNING_LINES",
+      "expected": "CommonJS module.exports contains all three",
+      "actual": "All three exported and callable",
+      "status": "pass"
+    },
+    {
+      "name": "Unit test suite passes (23 tests)",
+      "expected": "node projects/tic-tac-toe/tests/game.test.js exits 0",
+      "actual": "23 passed, 0 failed",
+      "status": "pass"
+    }
+  ],
+  "rollback_available": false,
+  "verdict": "success",
+  "notes": "Local static deployment. Open projects/tic-tac-toe/index.html in any modern browser (Chrome, Firefox, Safari). No server required. Alternatively: python3 -m http.server 8080 --directory projects/tic-tac-toe then visit http://localhost:8080. All 11 health checks passed. Review verdict was approved_with_comments (0 blocking issues). 23/23 unit tests passed.",
+  "deployed_at": "2026-06-24T00:20:00Z"
+}

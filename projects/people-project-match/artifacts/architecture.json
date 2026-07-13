@@ -1,0 +1,496 @@
+{
+  "spec_version": "v1",
+  "workflow_id": "cc4fec06-a507-4e61-a593-7ab329a7a1a7",
+  "components": [
+    {
+      "id": "api-server",
+      "name": "API Server (FastAPI)",
+      "type": "service",
+      "responsibilities": [
+        "Serve all REST API endpoints defined in api-contracts.json",
+        "Route incoming HTTP requests to the appropriate internal service modules",
+        "Enforce request/response schema validation via Pydantic",
+        "Apply authentication and authorization middleware on every route",
+        "Aggregate sub-service responses for composite endpoints",
+        "Expose health and readiness endpoints for deployment monitoring",
+        "Enforce global rate limiting and request size limits",
+        "Return structured error responses in a uniform error format for all 4xx/5xx codes"
+      ],
+      "interfaces": [
+        {
+          "name": "REST API",
+          "type": "http",
+          "ref": "artifacts/api-contracts.json"
+        }
+      ],
+      "depends_on": [
+        "auth-layer",
+        "developer-profile-store",
+        "project-profile-store",
+        "matching-engine",
+        "risk-engine",
+        "reallocation-engine",
+        "claude-ai-client",
+        "gdpr-service",
+        "relational-store",
+        "vector-store"
+      ]
+    },
+    {
+      "id": "auth-layer",
+      "name": "Authentication and Authorization Layer",
+      "type": "service",
+      "responsibilities": [
+        "Issue signed JWT access tokens on successful credential verification (POST /auth/token)",
+        "Validate JWT signatures and expiry on every protected request via FastAPI middleware dependency",
+        "Enforce role-based access control for three roles: developer, manager, admin",
+        "Reject unauthenticated requests with HTTP 401 before they reach business logic",
+        "Reject requests that lack the required role with HTTP 403",
+        "Restrict dimension weight configuration endpoints to admin role only (supports AC-04)",
+        "Prevent developer PII access by any unauthenticated caller (addresses constraint: all API endpoints must be authenticated)",
+        "Maintain user-to-role mapping in relational store",
+        "Support token refresh to maintain session continuity",
+        "Provide a FastAPI dependency injectable for downstream route guards"
+      ],
+      "interfaces": [
+        {
+          "name": "Auth Middleware SDK",
+          "type": "sdk"
+        },
+        {
+          "name": "Token Endpoint",
+          "type": "http"
+        }
+      ],
+      "depends_on": [
+        "relational-store"
+      ]
+    },
+    {
+      "id": "developer-profile-store",
+      "name": "Developer Profile Store",
+      "type": "service",
+      "responsibilities": [
+        "Create DeveloperProfile records containing: skills, experience, work_style, motivation_vector, timezone, availability_hours, career_goals, project_history (AC-01, AC-06, AC-08)",
+        "Retrieve individual developer profiles by ID (GET /developers/{id})",
+        "Update developer profile fields and trigger re-embedding on change",
+        "Delete developer profile records as part of GDPR PII deletion workflow (AC-12)",
+        "Validate profile completeness before making developer eligible for matching (addresses RISK-01)",
+        "Persist profile data in relational store with PII fields encrypted at rest",
+        "Trigger vector embedding generation and upsert to vector store on profile create/update",
+        "Expose profile data for consumption by matching engine and risk engine",
+        "Track last_sync_timestamp to detect staleness from ETL pipeline"
+      ],
+      "interfaces": [
+        {
+          "name": "Developer Profile HTTP API",
+          "type": "http"
+        }
+      ],
+      "depends_on": [
+        "relational-store",
+        "vector-store",
+        "auth-layer"
+      ]
+    },
+    {
+      "id": "project-profile-store",
+      "name": "Project Profile Store",
+      "type": "service",
+      "responsibilities": [
+        "Create ProjectProfile records containing: required_skills, team_structure, workload_intensity, innovation_level, timezone_overlap, duration, growth_opportunities (AC-02)",
+        "Retrieve individual project profiles by ID (GET /projects/{id})",
+        "Update project profile fields and trigger re-embedding on change",
+        "Persist project data in relational store",
+        "Trigger vector embedding generation and upsert to vector store on project create/update",
+        "Expose project data for consumption by matching engine and reallocation engine",
+        "Notify risk engine when project end dates change to trigger bench risk re-computation"
+      ],
+      "interfaces": [
+        {
+          "name": "Project Profile HTTP API",
+          "type": "http"
+        }
+      ],
+      "depends_on": [
+        "relational-store",
+        "vector-store",
+        "auth-layer"
+      ]
+    },
+    {
+      "id": "matching-engine",
+      "name": "Multi-Dimensional Matching Engine",
+      "type": "service",
+      "responsibilities": [
+        "Compute skill_score via vector cosine similarity between developer and project skill embeddings (AC-03)",
+        "Compute workstyle_score by comparing developer work_style fields to project team_structure and workload_intensity (AC-03)",
+        "Compute motivation_score by aligning developer motivation_vector to project innovation_level and growth_opportunities (AC-03)",
+        "Compute timezone_score by evaluating overlap between developer timezone and project timezone_overlap requirement (AC-03)",
+        "Compute growth_score by matching developer career_goals against project growth_opportunities (AC-03)",
+        "Aggregate five sub-scores into composite MATCH_SCORE using admin-configurable DimensionWeightConfig (AC-04)",
+        "Enforce p95 response latency under 500ms for match requests under 1,000 concurrent users (AC-03, AC-11)",
+        "Prohibit skill-only scoring — all five dimensions must contribute to every composite score (constraint)",
+        "Reload DimensionWeightConfig on weight update to ensure new weights are immediately applied (AC-04)",
+        "Cache vector similarity results with short TTL to reduce vector store round-trips under load (AC-11)",
+        "Scale to 10,000 active developer profiles without SLA degradation (scale constraint)",
+        "Return match_score and all five sub-scores in each response"
+      ],
+      "interfaces": [
+        {
+          "name": "Match Scoring HTTP API",
+          "type": "http"
+        }
+      ],
+      "depends_on": [
+        "developer-profile-store",
+        "project-profile-store",
+        "relational-store",
+        "vector-store",
+        "auth-layer"
+      ]
+    },
+    {
+      "id": "risk-engine",
+      "name": "Risk Engine (Bench Risk and Burnout Detection)",
+      "type": "service",
+      "responsibilities": [
+        "Compute bench_risk_score per developer from current project end dates and allocation schedule; score >= 0.7 when project ends within 2 weeks (AC-07)",
+        "Compute burnout_risk_score: set >= 0.7 when developer allocated_hours exceeds availability_hours field (AC-08)",
+        "Compute burnout_risk_score: set >= 0.7 when developer's best-matched project motivation_score falls below 0.3 (AC-08)",
+        "Both burnout trigger conditions evaluated independently and either condition alone is sufficient to flag burnout",
+        "Persist risk scores to relational store with timestamp for audit trail",
+        "Refresh bench risk scores whenever a project end date or allocation record changes",
+        "Refresh burnout scores whenever developer availability_hours or allocation is updated",
+        "Expose GET /developers/{id}/bench-risk endpoint returning risk_score in [0.0, 1.0] (AC-07)",
+        "Expose GET /developers/{id}/burnout-risk endpoint returning burnout_risk_score in [0.0, 1.0] (AC-08)",
+        "Feed risk alerts to manager dashboard via API (AC-10)"
+      ],
+      "interfaces": [
+        {
+          "name": "Risk Scoring HTTP API",
+          "type": "http"
+        }
+      ],
+      "depends_on": [
+        "developer-profile-store",
+        "relational-store",
+        "matching-engine",
+        "auth-layer"
+      ]
+    },
+    {
+      "id": "reallocation-engine",
+      "name": "Reallocation Suggestion Engine",
+      "type": "service",
+      "responsibilities": [
+        "Monitor risk engine output and trigger suggestion generation when bench_risk_score or burnout_risk_score breaches configured thresholds",
+        "Generate ranked internal-mobility recommendations for at-risk developers using matching engine scores",
+        "Generate skill-bridge project suggestions identifying gaps and growth projects that close them",
+        "Attach human-readable rationale to every suggestion; opaque recommendations are rejected",
+        "Expose suggestion API endpoint authenticated and restricted to developer (own suggestions) and manager/admin roles",
+        "Supply suggestion data to manager dashboard for team-level visibility (AC-10)",
+        "Supply suggestion data to developer dashboard as growth path suggestions (AC-09)",
+        "Re-generate suggestions when underlying risk scores or match scores change"
+      ],
+      "interfaces": [
+        {
+          "name": "Reallocation Suggestions HTTP API",
+          "type": "http"
+        }
+      ],
+      "depends_on": [
+        "risk-engine",
+        "matching-engine",
+        "auth-layer"
+      ]
+    },
+    {
+      "id": "claude-ai-client",
+      "name": "Claude AI Client (Profile Enrichment and Match Explanation)",
+      "type": "library",
+      "responsibilities": [
+        "Accept plain-text CV or Git activity log and call Claude API to extract structured DeveloperProfile fields including work_style and motivation_vector (AC-06)",
+        "Achieve >= 80% field extraction accuracy on curated test fixture set (AC-06)",
+        "Call Claude API to generate per-match structured explanation containing: match_score, explanation (>= 50 characters), risks (non-empty array), growth_potential (AC-05)",
+        "Ensure all AI outputs include human-readable explanation; reject opaque structured responses",
+        "Implement retry with exponential backoff and jitter for Claude API transient errors",
+        "Implement circuit breaker: on Claude API outage, return HTTP 503 with retry-after header rather than silently failing (addresses RISK-03)",
+        "Cache recent match explanations by (developer_id, project_id) pair with configurable TTL to reduce Claude API call volume",
+        "Queue enrichment jobs for async retry when Claude API is rate-limited",
+        "Use only the Anthropic Claude API as the designated AI layer; no alternative LLM substitution permitted (constraint)",
+        "Log all Claude API call outcomes (latency, success, failure) for observability"
+      ],
+      "interfaces": [
+        {
+          "name": "Claude Anthropic HTTP API",
+          "type": "http"
+        },
+        {
+          "name": "AI Client Internal SDK",
+          "type": "sdk"
+        }
+      ],
+      "depends_on": []
+    },
+    {
+      "id": "etl-pipeline",
+      "name": "ETL Data Pipeline",
+      "type": "worker",
+      "responsibilities": [
+        "Ingest HR system file-based exports and map records to DeveloperProfile schema",
+        "Ingest Git activity log exports and extract developer behavioral signals",
+        "Ingest Jira/task-tracker export files and enrich project and developer profiles with task data",
+        "Ingest Slack message batch exports (no real-time streaming; batch/export mode only per scope constraint)",
+        "Check ConsentRecord for lawful basis before processing any personal data from each source (addresses RISK-04)",
+        "Invoke Claude AI client profile enricher to convert raw text signals into structured profile fields",
+        "Upsert enriched DeveloperProfile records to relational store and trigger re-embedding in vector store",
+        "Run as scheduled batch job and support on-demand re-trigger via admin dashboard",
+        "Record ingestion run status (success, failure, records processed) for admin pipeline monitoring (AC-04 admin dashboard)",
+        "Handle partial failures: skip malformed records, log errors, and continue processing remaining records",
+        "Detect and skip duplicate records based on source identifier hash"
+      ],
+      "interfaces": [
+        {
+          "name": "File Ingestion",
+          "type": "file"
+        },
+        {
+          "name": "ETL Control HTTP API",
+          "type": "http"
+        }
+      ],
+      "depends_on": [
+        "relational-store",
+        "vector-store",
+        "claude-ai-client",
+        "gdpr-service"
+      ]
+    },
+    {
+      "id": "relational-store",
+      "name": "Relational Store (PostgreSQL 16)",
+      "type": "store",
+      "responsibilities": [
+        "Persist all structured data: DeveloperProfile, ProjectProfile, Allocation, BenchRiskScore, BurnoutRiskScore, DimensionWeightConfig, ConsentRecord, UserAccount, AuditLog",
+        "Enforce referential integrity via foreign key constraints",
+        "Encrypt all PII fields at rest using column-level encryption (pgcrypto or application-layer AES-256)",
+        "Execute schema migrations via versioned migration scripts",
+        "Support transactional updates for allocation changes that must atomically update risk scores",
+        "Provide connection pool for all application services (max pool size configurable)",
+        "Store dimension weight audit log for governance of weight changes (addresses RISK-06)",
+        "Store consent records with documented lawful basis for each processing activity",
+        "Support verified PII deletion (hard delete) within 72-hour SLA (AC-12)"
+      ],
+      "interfaces": [
+        {
+          "name": "PostgreSQL Connection Pool",
+          "type": "sdk"
+        }
+      ],
+      "depends_on": []
+    },
+    {
+      "id": "vector-store",
+      "name": "Vector Store (Qdrant)",
+      "type": "store",
+      "responsibilities": [
+        "Store high-dimensional embeddings for developer profiles and project profiles",
+        "Perform approximate nearest-neighbor similarity search for skill and behavioral dimension scoring in the matching engine (AC-03)",
+        "Support upsert and delete operations for embedding vectors to maintain consistency with relational store",
+        "Delete developer vector embeddings as part of GDPR PII deletion workflow (AC-12)",
+        "Encrypt vector embeddings at rest",
+        "Scale to at least 10,000 developer profile embeddings with query latency budget supporting p95 < 500ms end-to-end SLA (addresses RISK-07)",
+        "Expose HTTP API and SDK client for internal service consumption",
+        "Support collection-level filtering to scope similarity searches to relevant embedding types"
+      ],
+      "interfaces": [
+        {
+          "name": "Qdrant HTTP API",
+          "type": "http"
+        },
+        {
+          "name": "Qdrant SDK Client",
+          "type": "sdk"
+        }
+      ],
+      "depends_on": []
+    },
+    {
+      "id": "gdpr-service",
+      "name": "GDPR Compliance Service",
+      "type": "service",
+      "responsibilities": [
+        "Manage ConsentRecord lifecycle: create, read, update, and revoke consent for each processing activity",
+        "Document lawful basis for each data processing activity (developer profiles, Git signals, Slack signals, Jira signals)",
+        "Execute PII deletion workflow on DELETE /developers/{id}: hard-delete all PII fields from relational store and remove vector embeddings from vector store within 72-hour SLA (AC-12)",
+        "Confirm deletion completion so that subsequent GET /developers/{id} returns HTTP 404 (AC-12)",
+        "Provide consent status check API consumed by ETL pipeline before processing personal data (addresses RISK-04)",
+        "Encrypt sensitive fields using application-layer encryption keys managed separately from data",
+        "Generate GDPR compliance audit log entries for deletion requests and consent changes",
+        "Support right-of-access requests by gathering all stored personal data for a given developer"
+      ],
+      "interfaces": [
+        {
+          "name": "GDPR Compliance HTTP API",
+          "type": "http"
+        }
+      ],
+      "depends_on": [
+        "relational-store",
+        "vector-store"
+      ]
+    },
+    {
+      "id": "developer-dashboard",
+      "name": "Developer-Facing Dashboard (React SPA)",
+      "type": "service",
+      "responsibilities": [
+        "Render a ranked list of at least 5 recommended projects for a developer with a fully populated profile, sorted by composite match_score descending (AC-09)",
+        "Display visible match score and natural-language explanation text for each recommended project (AC-09)",
+        "Display growth path suggestions sourced from the reallocation suggestion engine (AC-09)",
+        "Restrict access to authenticated developers; a developer may view only their own profile and recommendations",
+        "Provide explicit accept/reject feedback mechanism for each recommendation to support UAT rejection-rate measurement (AC-13)",
+        "Display profile completeness indicator to encourage full profile population and improve match quality (addresses RISK-01)",
+        "Consume REST API via api-server for all data retrieval"
+      ],
+      "interfaces": [
+        {
+          "name": "Developer Dashboard HTTP",
+          "type": "http"
+        }
+      ],
+      "depends_on": [
+        "api-server"
+      ]
+    },
+    {
+      "id": "manager-dashboard",
+      "name": "Manager-Facing Dashboard (React SPA)",
+      "type": "service",
+      "responsibilities": [
+        "Display team composition health summary showing allocation and skill coverage metrics (AC-10)",
+        "Raise visible risk alerts when any team member has bench_risk_score >= 0.7 or burnout_risk_score >= 0.7, without hiding alerts behind additional navigation (AC-10)",
+        "Show allocation recommendations sourced from reallocation suggestion engine (AC-10)",
+        "Restrict access to manager and admin roles only",
+        "Display per-developer risk scores with drill-down to explanation details",
+        "Consume REST API via api-server for all data retrieval"
+      ],
+      "interfaces": [
+        {
+          "name": "Manager Dashboard HTTP",
+          "type": "http"
+        }
+      ],
+      "depends_on": [
+        "api-server"
+      ]
+    },
+    {
+      "id": "admin-dashboard",
+      "name": "Admin-Facing Dashboard (React SPA)",
+      "type": "service",
+      "responsibilities": [
+        "Expose dimension weight configuration panel for all five dimensions: skill, workstyle, motivation, timezone, growth; changes persist and apply immediately to subsequent match calculations (AC-04)",
+        "Verify that updating a dimension weight and re-running the same developer-project match pair produces a verifiably different composite score (AC-04)",
+        "Maintain dimension weight audit log visible in UI to support governance controls (addresses RISK-06)",
+        "Provide system override controls for admin role only",
+        "Display ETL pipeline monitoring view showing run status, last sync timestamp, and error counts",
+        "Restrict all admin panel access to admin role only",
+        "Trigger on-demand ETL pipeline runs from the monitoring view",
+        "Consume REST API via api-server for all data retrieval and configuration updates"
+      ],
+      "interfaces": [
+        {
+          "name": "Admin Dashboard HTTP",
+          "type": "http"
+        }
+      ],
+      "depends_on": [
+        "api-server"
+      ]
+    }
+  ],
+  "runtime": {
+    "language": "Python",
+    "runtime_version": "3.12",
+    "framework": "FastAPI",
+    "build_command": "pip install -r requirements.txt && npm install --prefix src/frontend && npm run build --prefix src/frontend",
+    "start_command": "uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --workers 4"
+  },
+  "persistence": {
+    "type": "postgres",
+    "migrations": true,
+    "schema_ref": "artifacts/data-model.json"
+  },
+  "failure_modes": [
+    {
+      "scenario": "Claude API complete outage: the Anthropic Claude API returns 5xx errors or times out, halting profile enrichment and match explanation generation (RISK-03)",
+      "mitigation": "claude-ai-client implements a circuit breaker: after 3 consecutive failures within 60s, the breaker opens and all Claude-dependent endpoints return HTTP 503 with a Retry-After header. Match scoring (non-explanation) continues unaffected using structured data only. Cached match explanations (stored in relational-store with configurable TTL) are served for previously computed pairs. Enrichment jobs are queued for async retry with exponential backoff (max 5 retries, cap 10 minutes). Explanation endpoints surface a degraded_mode flag in their response body so clients can render a 'explanation temporarily unavailable' message rather than blocking. Alerts are emitted to admin dashboard."
+    },
+    {
+      "scenario": "Claude API rate limiting: the Anthropic Claude API returns HTTP 429, throttling explanation and enrichment throughput below the 500ms SLA (RISK-03)",
+      "mitigation": "claude-ai-client respects Retry-After headers and implements exponential backoff with full jitter. Explanation requests are served from cache when the same (developer_id, project_id) pair has been computed within the cache TTL. Enrichment requests are queued and processed as a background job rather than blocking the HTTP response, allowing POST /enrich/profile to return a job_id with HTTP 202 and a polling endpoint. Explanation endpoint latency is protected by a 400ms timeout: if Claude does not respond in time, the cached explanation or a minimal placeholder is returned. Admin dashboard surfaces current Claude API error rate and rate-limit hit count in real time. If a sustained rate-limit breach is detected, ETL pipeline back-off interval is increased via admin configuration without code deployment. The 500ms SLA for POST /matches/{developer_id}/{project_id} is protected because match scoring itself does not depend on Claude synchronously — only the explanation endpoint calls Claude, and match scoring continues unimpeded."
+    },
+    {
+      "scenario": "Vector store (Qdrant) unavailability: Qdrant becomes unreachable, making embedding-based similarity scoring (skill_score) unavailable and potentially breaching the 500ms latency SLA (RISK-07)",
+      "mitigation": "matching-engine implements a circuit breaker for vector store calls with a 30-second retry window. When Qdrant is unavailable, the matching engine falls back to structured attribute-based scoring for skill_score using skill tag intersection rather than embedding cosine similarity. All five dimensions still contribute to the composite score (no skill-only fallback), satisfying the multi-dimensional constraint. Match responses include a fallback_mode: true flag so consumers know results are approximate. Vector store recovery is detected via periodic health probe and the circuit closes automatically. Admin alert is raised."
+    },
+    {
+      "scenario": "PostgreSQL relational store unavailability: database connection pool exhausted or primary instance unreachable, causing all write operations and most reads to fail",
+      "mitigation": "Connection pool is sized with a per-process maximum (e.g., 20 connections) and a queue timeout (5 seconds). Requests that cannot acquire a connection within the timeout receive HTTP 503 with a structured error body. Read-heavy operations (match score retrieval, risk score reads) are served from a read replica when available. Critically, JWT validation is stateless and does not require a database call, so the auth layer continues to function. Database health is monitored with 10-second probes; PagerDuty-equivalent alert fires on primary failure. Reconnection uses exponential backoff."
+    },
+    {
+      "scenario": "ETL pipeline failure: batch ingestion job crashes mid-run, leaving profiles in a partially updated or stale state",
+      "mitigation": "Each ETL run is idempotent: records are upserted by source-system identifier hash, so re-running the pipeline does not produce duplicates. Failed runs are recorded with error details in the relational store and surfaced in the admin dashboard pipeline monitoring view. Individual record failures are logged and skipped without aborting the entire run (fail-safe mode). Admin can trigger a manual re-run from the dashboard. Profile records carry a last_sync_timestamp field; staleness (last sync > configurable threshold) is visually flagged in the admin dashboard. Claude enrichment failures within ETL are retried up to 3 times before the record is marked as requires_manual_review."
+    },
+    {
+      "scenario": "Matching SLA breach: p95 match request latency exceeds 500ms under production load of 1,000+ concurrent users (AC-03, AC-11)",
+      "mitigation": "Primary mitigation: vector store queries use approximate nearest-neighbor (ANN) index (HNSW) for sub-100ms similarity retrieval. Dimension scoring computations are parallelized within a single request. Match results for (developer_id, project_id) pairs are cached with a short TTL (configurable, default 5 minutes) in memory to avoid redundant computation. Secondary mitigation: horizontal scaling of the API server (multiple uvicorn workers behind a load balancer). Tertiary: pre-computation of top-N match scores for active developers as a background job, so developer dashboard reads from pre-computed cache. Continuous load testing (AC-11) with p95 threshold alert ensures regression is caught before production."
+    },
+    {
+      "scenario": "Cold-start accuracy: new developer profiles with sparse behavioral history yield low-confidence embeddings and unreliable match scores (RISK-01)",
+      "mitigation": "Developer profile service enforces a profile completeness score (0–100) computed from required fields present. Profiles below the minimum completeness threshold (configurable, default 60%) are excluded from active matching and the developer dashboard shows a profile completion prompt instead of recommendations. ETL pipeline flags newly ingested profiles for enrichment before first match. Claude enrichment is run automatically on new profiles when CV or Git log data is available. Once profile completeness threshold is met, the profile enters the matching pool and recommendations are generated."
+    },
+    {
+      "scenario": "GDPR PII deletion SLA breach: PII deletion for a developer is not fully completed within the 72-hour regulatory window after a verified deletion request (AC-12)",
+      "mitigation": "DELETE /developers/{id} triggers an async deletion job recorded in the relational store with a deadline timestamp (request_time + 72 hours). The job executes: (1) hard-delete PII columns in relational store, (2) delete embeddings from Qdrant by developer_id, (3) update any derived records (risk scores, allocations) to remove developer reference. Job completion is confirmed with a post-deletion check. If the job has not confirmed completion 60 hours after request, an escalation alert is sent to admin. Subsequent GET /developers/{id} returns HTTP 404 immediately after the relational record is deleted, even if Qdrant deletion is still in progress. Job status is queryable by admin."
+    },
+    {
+      "scenario": "Auth service misconfiguration or token signing key compromise: forged JWTs could grant unauthorized access to developer PII",
+      "mitigation": "JWT signing uses RS256 (asymmetric key pair) rather than HS256, so the public key can be distributed without exposing the signing secret. Key rotation procedure is documented and automated: new key pair issued, old key pair accepted for remaining token TTL (e.g., 15 minutes), then retired. All private signing keys are stored in environment variables or a secrets manager — never in code or artifact files. Token expiry is set to a short window (configurable, default 15 minutes for access tokens, 7 days for refresh tokens). Compromised refresh tokens can be revoked via a token blocklist table in the relational store."
+    },
+    {
+      "scenario": "Dimension weight configuration abuse: admin sets weights in a manner that encodes discriminatory bias (e.g., timezone_weight = 1.0, all others = 0.0) (RISK-06)",
+      "mitigation": "DimensionWeightConfig enforces schema-level constraints: all five weights must be non-negative and sum to 1.0 ± 0.001; any single weight above a configurable cap (default 0.6) is rejected with HTTP 422. Every weight change is written to an immutable audit log in the relational store recording: who changed it, old values, new values, and timestamp. The audit log is visible to admin users in the admin dashboard. Governance policy (enforced via documentation and operational runbook) requires a second-admin approval for weight changes exceeding ±0.2 delta on any single dimension."
+    },
+    {
+      "scenario": "Developer recommendation rejection rate exceeds 50% during UAT, triggering the defined failure condition (RISK-05, AC-13)",
+      "mitigation": "Primary mitigation is quality of multi-dimensional matching and Claude explanation clarity. Monitoring: developer dashboard collects explicit accept/reject feedback per recommendation; rejection rate is computed daily and surfaced in admin dashboard. If rejection rate approaches 40% (warning threshold), admin can adjust dimension weights and re-run match scoring without code changes. If rejection rate breaches 50%, the system is flagged for engineering review: Claude explanation prompts are evaluated, weight configuration is audited, and a UAT feedback analysis is performed. The 5-recommendation minimum ensures developers have meaningful choice, reducing individual rejection sensitivity."
+    }
+  ],
+  "adrs": [
+    {
+      "id": "ADR-001",
+      "title": "Vector Database Selection",
+      "ref": "artifacts/adr/ADR-001-vector-db-selection.json"
+    },
+    {
+      "id": "ADR-002",
+      "title": "Claude API Integration Pattern",
+      "ref": "artifacts/adr/ADR-002-claude-api-integration.json"
+    },
+    {
+      "id": "ADR-003",
+      "title": "GDPR Compliance Strategy",
+      "ref": "artifacts/adr/ADR-003-gdpr-compliance-strategy.json"
+    },
+    {
+      "id": "ADR-004",
+      "title": "Authentication and Authorization Strategy",
+      "ref": "artifacts/adr/ADR-004-auth-strategy.json"
+    }
+  ],
+  "api_contracts_ref": "artifacts/api-contracts.json",
+  "data_model_ref": "artifacts/data-model.json"
+}

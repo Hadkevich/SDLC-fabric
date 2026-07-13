@@ -1,0 +1,127 @@
+{
+  "spec_version": "v1",
+  "workflow_id": "518df25b-ec93-4aa8-ad24-0607ca12e281",
+  "tasks": [
+    {
+      "task_id": "TASK-001",
+      "title": "Define system architecture and ADRs",
+      "owner_agent": "architect-agent",
+      "inputs": ["artifacts/requirements.json"],
+      "outputs": [
+        "artifacts/architecture.json",
+        "artifacts/api-contracts.json",
+        "artifacts/data-model.json",
+        "artifacts/adr/ADR-001.json"
+      ],
+      "depends_on": [],
+      "done_criteria": [
+        "architecture.json is valid per schema",
+        "api-contracts.json is valid OpenAPI 3.1",
+        "data-model.json describes game state shape",
+        "At least one ADR recorded"
+      ]
+    },
+    {
+      "task_id": "TASK-002",
+      "title": "Implement HTML structure (index.html)",
+      "owner_agent": "developer-agent",
+      "inputs": ["artifacts/architecture.json", "artifacts/api-contracts.json"],
+      "outputs": ["projects/tic-tac-toe/index.html"],
+      "depends_on": ["TASK-001"],
+      "done_criteria": [
+        "index.html contains a 3x3 grid of cells",
+        "HTML includes player status display element",
+        "HTML includes Reset button",
+        "HTML links style.css and game.js"
+      ]
+    },
+    {
+      "task_id": "TASK-003",
+      "title": "Implement CSS styling (style.css)",
+      "owner_agent": "developer-agent",
+      "inputs": ["artifacts/architecture.json"],
+      "outputs": ["projects/tic-tac-toe/style.css"],
+      "depends_on": ["TASK-001"],
+      "done_criteria": [
+        "Board is displayed as a centered 3x3 grid",
+        "Cells have visible borders and hover states",
+        "Winning cells are visually highlighted via a CSS class",
+        "Status message is clearly legible"
+      ]
+    },
+    {
+      "task_id": "TASK-004",
+      "title": "Implement game logic (game.js)",
+      "owner_agent": "developer-agent",
+      "inputs": ["artifacts/architecture.json", "artifacts/api-contracts.json", "artifacts/data-model.json"],
+      "outputs": ["projects/tic-tac-toe/game.js"],
+      "depends_on": ["TASK-002", "TASK-003"],
+      "done_criteria": [
+        "Board state initialised as array of 9 nulls",
+        "Click handler places X or O in correct cell",
+        "Clicked cell is ignored if already filled or game is over",
+        "Turn alternates after each valid move",
+        "Win check covers all 8 winning lines",
+        "Draw detected when board is full and no winner",
+        "Winning cells are highlighted via CSS class",
+        "Reset restores initial state without page reload",
+        "Status message updates at each transition"
+      ]
+    },
+    {
+      "task_id": "TASK-005",
+      "title": "Code review",
+      "owner_agent": "reviewer-agent",
+      "inputs": [
+        "projects/tic-tac-toe/index.html",
+        "projects/tic-tac-toe/style.css",
+        "projects/tic-tac-toe/game.js",
+        "artifacts/requirements.json",
+        "artifacts/architecture.json"
+      ],
+      "outputs": ["artifacts/review_report.json"],
+      "depends_on": ["TASK-004"],
+      "done_criteria": [
+        "review_report.json is schema-valid",
+        "verdict is approved or approved_with_comments",
+        "All blocking issues resolved before advancing"
+      ]
+    },
+    {
+      "task_id": "TASK-006",
+      "title": "Testing and validation",
+      "owner_agent": "qa-agent",
+      "inputs": [
+        "projects/tic-tac-toe/game.js",
+        "artifacts/requirements.json",
+        "artifacts/review_report.json"
+      ],
+      "outputs": ["artifacts/test_plan.json", "projects/tic-tac-toe/tests/game.test.js"],
+      "depends_on": ["TASK-005"],
+      "done_criteria": [
+        "test_plan.json is schema-valid",
+        "All 10 acceptance criteria have at least one test case",
+        "summary.failed == 0",
+        "Test file exercises win, draw, turn alternation, and reset"
+      ]
+    },
+    {
+      "task_id": "TASK-007",
+      "title": "Deployment (local)",
+      "owner_agent": "devops-agent",
+      "inputs": [
+        "projects/tic-tac-toe/index.html",
+        "artifacts/review_report.json",
+        "artifacts/test_plan.json"
+      ],
+      "outputs": ["artifacts/release_report.json"],
+      "depends_on": ["TASK-006"],
+      "done_criteria": [
+        "release_report.json is schema-valid",
+        "health_checks all pass",
+        "verdict is success",
+        "Instructions for opening the app locally are documented"
+      ]
+    }
+  ]
+}

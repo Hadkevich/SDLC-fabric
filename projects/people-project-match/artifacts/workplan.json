@@ -1,0 +1,674 @@
+{
+  "spec_version": "v1",
+  "workflow_id": "cc4fec06-a507-4e61-a593-7ab329a7a1a7",
+  "tasks": [
+    {
+      "task_id": "T-ARCH-01",
+      "title": "System Architecture Design",
+      "owner_agent": "architect-agent",
+      "inputs": [
+        "artifacts/requirements.json"
+      ],
+      "outputs": [
+        "artifacts/architecture.json"
+      ],
+      "depends_on": [],
+      "done_criteria": [
+        "artifacts/architecture.json validates against schemas/architecture.schema.json",
+        "Component boundaries defined for all in-scope subsystems: developer profile store, project profile store, multi-dimensional matching engine, risk engine (bench + burnout), reallocation engine, ETL pipeline, vector store, relational store, auth layer, and three dashboards (developer, manager, admin)",
+        "Deployment topology documented including relational DB, vector store, API server, and frontend hosting",
+        "Failure modes and fallback strategies documented for Claude API dependency (addresses RISK-03)",
+        "Each component traces to at least one acceptance criterion in requirements.json",
+        "System scales to 10,000 active developer profiles as per constraint"
+      ]
+    },
+    {
+      "task_id": "T-ARCH-02",
+      "title": "Data Model Design",
+      "owner_agent": "architect-agent",
+      "inputs": [
+        "artifacts/requirements.json",
+        "artifacts/architecture.json"
+      ],
+      "outputs": [
+        "artifacts/data-model.json"
+      ],
+      "depends_on": [
+        "T-ARCH-01"
+      ],
+      "done_criteria": [
+        "artifacts/data-model.json exists and defines relational schema for: DeveloperProfile, ProjectProfile, Allocation, BenchRiskScore, BurnoutRiskScore, DimensionWeightConfig, and ConsentRecord entities",
+        "Vector embedding schema defined for developer embeddings and project embeddings used in similarity scoring",
+        "All PII fields identified and marked with encryption-at-rest requirement",
+        "Consent tracking and PII deletion workflow data structures defined (supports AC-12)",
+        "Relational schema supports all five match sub-scores: skill_score, workstyle_score, motivation_score, timezone_score, growth_score (supports AC-03)",
+        "DeveloperProfile schema captures: skills, experience, work_style, motivation_vector, timezone, availability_hours, career_goals, project_history (supports AC-01, AC-06, AC-08)"
+      ]
+    },
+    {
+      "task_id": "T-ARCH-03",
+      "title": "REST API Contracts (OpenAPI 3.1)",
+      "owner_agent": "architect-agent",
+      "inputs": [
+        "artifacts/requirements.json",
+        "artifacts/architecture.json",
+        "artifacts/data-model.json"
+      ],
+      "outputs": [
+        "artifacts/api-contracts.json"
+      ],
+      "depends_on": [
+        "T-ARCH-01",
+        "T-ARCH-02"
+      ],
+      "done_criteria": [
+        "artifacts/api-contracts.json is valid OpenAPI 3.1 document",
+        "Endpoint POST /developers defined with request/response schema matching DeveloperProfile (AC-01)",
+        "Endpoint GET /developers/{id} defined returning DeveloperProfile (AC-01)",
+        "Endpoint POST /projects defined with request/response schema matching ProjectProfile (AC-02)",
+        "Endpoint GET /projects/{id} defined returning ProjectProfile (AC-02)",
+        "Endpoint POST /matches/{developer_id}/{project_id} defined returning match_score plus sub-scores: skill_score, workstyle_score, motivation_score, timezone_score, growth_score (AC-03)",
+        "Endpoint GET /developers/{id}/bench-risk defined returning risk_score in [0.0, 1.0] (AC-07)",
+        "Endpoint POST /enrich/profile defined accepting plain-text CV or Git log and returning DeveloperProfile (AC-06)",
+        "Endpoint POST /explain/match defined returning match_score, explanation, risks array, growth_potential (AC-05)",
+        "Endpoint DELETE /developers/{id} defined for GDPR PII deletion (AC-12)",
+        "Admin endpoints for dimension weight CRUD defined (AC-04)",
+        "All endpoints specify authentication requirement; security schemes documented"
+      ]
+    },
+    {
+      "task_id": "T-ARCH-04",
+      "title": "Architecture Decision Records",
+      "owner_agent": "architect-agent",
+      "inputs": [
+        "artifacts/requirements.json",
+        "artifacts/architecture.json"
+      ],
+      "outputs": [
+        "artifacts/adr/adr-001-vector-db-selection.json",
+        "artifacts/adr/adr-002-claude-api-integration.json",
+        "artifacts/adr/adr-003-gdpr-compliance-strategy.json",
+        "artifacts/adr/adr-004-auth-strategy.json"
+      ],
+      "depends_on": [
+        "T-ARCH-01"
+      ],
+      "done_criteria": [
+        "Each ADR validates against schemas/adr.schema.json",
+        "ADR-001 documents vector database selection rationale, cost/latency tradeoffs at 10,000+ profiles, and benchmarking plan (addresses RISK-07)",
+        "ADR-002 documents Claude API integration pattern, synchronous vs async approach, rate-limit handling, and fallback behavior for API outages (addresses RISK-03)",
+        "ADR-003 documents GDPR compliance strategy: encryption at rest, lawful basis for data processing, consent management for Slack ingestion, and 72-hour PII deletion SLA (addresses RISK-04)",
+        "ADR-004 documents authentication and authorization strategy covering all three roles: developer, manager, admin"
+      ]
+    },
+    {
+      "task_id": "T-DEV-01",
+      "title": "Data Layer Implementation — Relational Models, Migrations, and Vector Store",
+      "owner_agent": "developer-agent",
+      "inputs": [
+        "artifacts/architecture.json",
+        "artifacts/data-model.json",
+        "artifacts/api-contracts.json"
+      ],
+      "outputs": [
+        "artifacts/code_spec.json",
+        "src/db/migrations/001_initial_schema.sql",
+        "src/db/models/developer_profile.py",
+        "src/db/models/project_profile.py",
+        "src/db/models/allocation.py",
+        "src/db/models/risk.py",
+        "src/db/models/consent.py",
+        "src/db/models/dimension_weight_config.py",
+        "src/db/vector_store.py",
+        "src/db/session.py"
+      ],
+      "depends_on": [
+        "T-ARCH-01",
+        "T-ARCH-02",
+        "T-ARCH-03"
+      ],
+      "done_criteria": [
+        "artifacts/code_spec.json created and validates against schemas/code_spec.schema.json",
+        "Database migrations run without error and create all tables defined in data-model.json",
+        "ORM models match data-model.json schema for all entities: DeveloperProfile, ProjectProfile, Allocation, BenchRiskScore, BurnoutRiskScore, DimensionWeightConfig, ConsentRecord",
+        "Vector store client initializes successfully and CRUD operations verified",
+        "All PII fields configured with encryption at rest",
+        "DeveloperProfile model includes availability_hours field required for burnout detection (AC-08)"
+      ]
+    },
+    {
+      "task_id": "T-DEV-09",
+      "title": "Authentication and Authorization Middleware",
+      "owner_agent": "developer-agent",
+      "inputs": [
+        "artifacts/architecture.json",
+        "artifacts/api-contracts.json",
+        "artifacts/code_spec.json",
+        "src/db/session.py"
+      ],
+      "outputs": [
+        "src/auth/authentication.py",
+        "src/auth/authorization.py",
+        "src/auth/middleware.py",
+        "src/auth/roles.py"
+      ],
+      "depends_on": [
+        "T-DEV-01"
+      ],
+      "done_criteria": [
+        "All API endpoints protected by authentication middleware; unauthenticated requests return HTTP 401",
+        "Role-based access control implemented with roles: developer, manager, admin",
+        "Admin role enforced for dimension weight configuration endpoints (AC-04)",
+        "No developer PII accessible without valid authentication",
+        "Auth middleware applied to all routes defined in api-contracts.json"
+      ]
+    },
+    {
+      "task_id": "T-DEV-02",
+      "title": "Developer and Project Profile CRUD API",
+      "owner_agent": "developer-agent",
+      "inputs": [
+        "artifacts/api-contracts.json",
+        "artifacts/data-model.json",
+        "artifacts/code_spec.json",
+        "src/db/models/developer_profile.py",
+        "src/db/models/project_profile.py",
+        "src/auth/middleware.py"
+      ],
+      "outputs": [
+        "src/api/routers/developers.py",
+        "src/api/routers/projects.py",
+        "src/api/schemas/developer_profile.py",
+        "src/api/schemas/project_profile.py"
+      ],
+      "depends_on": [
+        "T-DEV-01",
+        "T-DEV-09"
+      ],
+      "done_criteria": [
+        "POST /developers returns HTTP 201 and valid DeveloperProfile JSON with all required schema fields when supplied a complete profile payload (AC-01)",
+        "GET /developers/{id} returns HTTP 200 with the same DeveloperProfile record (AC-01)",
+        "POST /projects returns HTTP 201 and valid ProjectProfile JSON with all required schema fields when supplied a complete profile payload (AC-02)",
+        "GET /projects/{id} returns HTTP 200 with the same ProjectProfile record (AC-02)",
+        "All endpoints reject unauthenticated requests",
+        "DeveloperProfile includes fields: skills, experience, work_style, motivation_vector, timezone, availability_hours, career_goals, project_history (required for AC-06 and AC-08)"
+      ]
+    },
+    {
+      "task_id": "T-DEV-03",
+      "title": "Multi-Dimensional Matching Engine",
+      "owner_agent": "developer-agent",
+      "inputs": [
+        "artifacts/architecture.json",
+        "artifacts/api-contracts.json",
+        "artifacts/code_spec.json",
+        "src/db/models/developer_profile.py",
+        "src/db/models/project_profile.py",
+        "src/db/models/dimension_weight_config.py",
+        "src/db/vector_store.py"
+      ],
+      "outputs": [
+        "src/matching/dimensions/skill_scorer.py",
+        "src/matching/dimensions/workstyle_scorer.py",
+        "src/matching/dimensions/motivation_scorer.py",
+        "src/matching/dimensions/timezone_scorer.py",
+        "src/matching/dimensions/growth_scorer.py",
+        "src/matching/composite_scorer.py",
+        "src/matching/engine.py",
+        "src/api/routers/matches.py"
+      ],
+      "depends_on": [
+        "T-DEV-01",
+        "T-DEV-02"
+      ],
+      "done_criteria": [
+        "POST /matches/{developer_id}/{project_id} returns HTTP 200 with a numeric match_score in [0.0, 1.0] (AC-03)",
+        "Response includes all five sub-scores: skill_score, workstyle_score, motivation_score, timezone_score, growth_score (AC-03)",
+        "Composite score is a configurable weighted sum of the five sub-scores using DimensionWeightConfig (AC-04)",
+        "Match request p95 latency is under 500ms measured in benchmark conditions (AC-03)",
+        "Updating a dimension weight and re-running the same developer-project pair produces a different composite match_score (AC-04)",
+        "Skill-only matching is prohibited; all five dimensions must contribute to every composite score"
+      ]
+    },
+    {
+      "task_id": "T-DEV-04",
+      "title": "Claude API Integration — Profile Enrichment and Match Explanation",
+      "owner_agent": "developer-agent",
+      "inputs": [
+        "artifacts/architecture.json",
+        "artifacts/api-contracts.json",
+        "artifacts/code_spec.json",
+        "src/api/schemas/developer_profile.py",
+        "src/matching/engine.py"
+      ],
+      "outputs": [
+        "src/ai/claude_client.py",
+        "src/ai/profile_enricher.py",
+        "src/ai/match_explainer.py",
+        "src/api/routers/enrich.py",
+        "src/api/routers/explain.py"
+      ],
+      "depends_on": [
+        "T-DEV-02",
+        "T-DEV-03"
+      ],
+      "done_criteria": [
+        "POST /enrich/profile accepts plain-text CV or Git activity log and returns DeveloperProfile JSON with work_style and motivation_vector fields populated from extracted signals (AC-06)",
+        "Field extraction accuracy meets ≥ 80% threshold verified against curated test fixture set (AC-06)",
+        "POST /explain/match returns structured JSON containing: match_score (float), explanation (string ≥ 50 characters), risks (non-empty array of strings), growth_potential (string) (AC-05)",
+        "Claude API is the only LLM used; no alternative LLMs are invoked",
+        "Fallback behavior implemented for Claude API unavailability: graceful degradation with error response rather than silent failure (addresses RISK-03)",
+        "All AI-generated outputs include human-readable explanation; opaque responses are rejected"
+      ]
+    },
+    {
+      "task_id": "T-DEV-05",
+      "title": "Risk Engine — Bench Risk Prediction and Burnout Detection",
+      "owner_agent": "developer-agent",
+      "inputs": [
+        "artifacts/architecture.json",
+        "artifacts/api-contracts.json",
+        "artifacts/code_spec.json",
+        "src/db/models/developer_profile.py",
+        "src/db/models/allocation.py",
+        "src/db/models/risk.py",
+        "src/matching/dimensions/motivation_scorer.py"
+      ],
+      "outputs": [
+        "src/risk/bench_risk.py",
+        "src/risk/burnout_detector.py",
+        "src/api/routers/risk.py"
+      ],
+      "depends_on": [
+        "T-DEV-02"
+      ],
+      "done_criteria": [
+        "GET /developers/{id}/bench-risk returns HTTP 200 with a numeric risk_score in [0.0, 1.0] (AC-07)",
+        "Bench risk_score is ≥ 0.7 when the developer's current project end date is within 2 weeks (AC-07)",
+        "Burnout detection sets burnout_risk_score ≥ 0.7 when allocated hours exceed the developer's availability_hours field value (AC-08)",
+        "Burnout detection sets burnout_risk_score ≥ 0.7 when the developer's best-matched project motivation_score is below 0.3 (AC-08)",
+        "Both burnout trigger conditions (over-allocation and low motivation alignment) are implemented independently",
+        "Risk scores refresh automatically on allocation or project data changes"
+      ]
+    },
+    {
+      "task_id": "T-DEV-06",
+      "title": "Reallocation Suggestion Engine",
+      "owner_agent": "developer-agent",
+      "inputs": [
+        "artifacts/architecture.json",
+        "artifacts/api-contracts.json",
+        "artifacts/code_spec.json",
+        "src/matching/engine.py",
+        "src/risk/bench_risk.py",
+        "src/risk/burnout_detector.py"
+      ],
+      "outputs": [
+        "src/reallocation/suggestion_engine.py",
+        "src/api/routers/suggestions.py"
+      ],
+      "depends_on": [
+        "T-DEV-03",
+        "T-DEV-05"
+      ],
+      "done_criteria": [
+        "Engine generates internal-mobility recommendations when bench_risk_score or burnout_risk_score breaches configured thresholds",
+        "Engine generates skill-bridge project suggestions for at-risk developers",
+        "Suggestions returned via authenticated API endpoint",
+        "Each suggestion includes a human-readable rationale; no opaque black-box outputs",
+        "Suggestions surface in manager dashboard (consumed by T-DEV-11)"
+      ]
+    },
+    {
+      "task_id": "T-DEV-07",
+      "title": "ETL Data Pipeline — HR, Git, Jira, and Slack Ingestion",
+      "owner_agent": "developer-agent",
+      "inputs": [
+        "artifacts/architecture.json",
+        "artifacts/data-model.json",
+        "artifacts/code_spec.json",
+        "src/db/models/developer_profile.py",
+        "src/db/models/consent.py"
+      ],
+      "outputs": [
+        "src/etl/connectors/hr_connector.py",
+        "src/etl/connectors/git_connector.py",
+        "src/etl/connectors/jira_connector.py",
+        "src/etl/connectors/slack_connector.py",
+        "src/etl/pipeline.py",
+        "src/etl/transformers/profile_mapper.py"
+      ],
+      "depends_on": [
+        "T-DEV-01"
+      ],
+      "done_criteria": [
+        "HR system export connector ingests file-based exports and maps records to DeveloperProfile schema",
+        "Git activity log connector ingests export files and extracts developer signals",
+        "Jira/task-tracker export connector ingests task data for project and developer enrichment",
+        "Slack message export connector ingests batch exports (no real-time streaming; batch/export mode only per scope)",
+        "All ingestion paths check ConsentRecord for lawful basis before processing personal data (addresses RISK-04)",
+        "ETL pipeline runs as a batch job and can be re-triggered on demand"
+      ]
+    },
+    {
+      "task_id": "T-DEV-08",
+      "title": "GDPR Compliance — Encryption, Consent Tracking, and PII Deletion Workflow",
+      "owner_agent": "developer-agent",
+      "inputs": [
+        "artifacts/architecture.json",
+        "artifacts/data-model.json",
+        "artifacts/api-contracts.json",
+        "artifacts/code_spec.json",
+        "src/db/models/developer_profile.py",
+        "src/db/models/consent.py",
+        "src/db/vector_store.py"
+      ],
+      "outputs": [
+        "src/gdpr/consent_manager.py",
+        "src/gdpr/pii_deletion.py",
+        "src/gdpr/encryption.py",
+        "src/api/routers/gdpr.py"
+      ],
+      "depends_on": [
+        "T-DEV-01",
+        "T-DEV-02"
+      ],
+      "done_criteria": [
+        "All PII fields encrypted at rest in relational storage",
+        "Developer vector embeddings encrypted at rest in vector storage",
+        "ConsentRecord management implemented with documented lawful basis for each processing activity",
+        "DELETE /developers/{id} triggers complete removal of all PII fields from relational and vector storage (AC-12)",
+        "Subsequent GET /developers/{id} returns HTTP 404 after deletion is confirmed (AC-12)",
+        "Deletion workflow completes within the 72-hour SLA (AC-12)",
+        "Consent records support verified PII deletion requests as required by GDPR"
+      ]
+    },
+    {
+      "task_id": "T-DEV-10",
+      "title": "Developer-Facing Dashboard UI",
+      "owner_agent": "developer-agent",
+      "inputs": [
+        "artifacts/architecture.json",
+        "artifacts/api-contracts.json",
+        "artifacts/code_spec.json",
+        "src/api/routers/developers.py",
+        "src/api/routers/matches.py",
+        "src/api/routers/explain.py"
+      ],
+      "outputs": [
+        "src/frontend/developer_dashboard/index.tsx",
+        "src/frontend/developer_dashboard/RecommendedProjects.tsx",
+        "src/frontend/developer_dashboard/MatchExplanation.tsx",
+        "src/frontend/developer_dashboard/GrowthPathSuggestions.tsx"
+      ],
+      "depends_on": [
+        "T-DEV-02",
+        "T-DEV-03",
+        "T-DEV-04"
+      ],
+      "done_criteria": [
+        "Dashboard renders a ranked list of at least 5 recommended projects for a developer with a fully populated profile (AC-09)",
+        "Each recommended project displays visible match score and match explanation text (AC-09)",
+        "Growth path suggestions are displayed on the dashboard (AC-09)",
+        "Dashboard is accessible only to authenticated developers; a developer can view only their own recommendations",
+        "Recommendations ranked by composite match_score descending"
+      ]
+    },
+    {
+      "task_id": "T-DEV-11",
+      "title": "Manager-Facing Dashboard UI",
+      "owner_agent": "developer-agent",
+      "inputs": [
+        "artifacts/architecture.json",
+        "artifacts/api-contracts.json",
+        "artifacts/code_spec.json",
+        "src/api/routers/risk.py",
+        "src/api/routers/suggestions.py"
+      ],
+      "outputs": [
+        "src/frontend/manager_dashboard/index.tsx",
+        "src/frontend/manager_dashboard/TeamHealthSummary.tsx",
+        "src/frontend/manager_dashboard/RiskAlerts.tsx",
+        "src/frontend/manager_dashboard/AllocationRecommendations.tsx"
+      ],
+      "depends_on": [
+        "T-DEV-02",
+        "T-DEV-05",
+        "T-DEV-06"
+      ],
+      "done_criteria": [
+        "Dashboard displays a team composition health summary (AC-10)",
+        "Dashboard raises at least one visible risk alert when any team member has bench_risk_score ≥ 0.7 or burnout_risk_score ≥ 0.7 (AC-10)",
+        "Allocation recommendations sourced from reallocation suggestion engine are shown",
+        "Dashboard restricted to manager and admin roles",
+        "Risk alerts are visible and not hidden behind additional navigation"
+      ]
+    },
+    {
+      "task_id": "T-DEV-12",
+      "title": "Admin-Facing Dashboard UI with Dimension Weight Configuration",
+      "owner_agent": "developer-agent",
+      "inputs": [
+        "artifacts/architecture.json",
+        "artifacts/api-contracts.json",
+        "artifacts/code_spec.json",
+        "src/db/models/dimension_weight_config.py",
+        "src/matching/composite_scorer.py",
+        "src/auth/roles.py"
+      ],
+      "outputs": [
+        "src/frontend/admin_dashboard/index.tsx",
+        "src/frontend/admin_dashboard/DimensionWeightTuner.tsx",
+        "src/frontend/admin_dashboard/SystemOverrides.tsx",
+        "src/frontend/admin_dashboard/PipelineMonitor.tsx"
+      ],
+      "depends_on": [
+        "T-DEV-03",
+        "T-DEV-09"
+      ],
+      "done_criteria": [
+        "Admin panel allows configuration of all five dimension weights: skill, workstyle, motivation, timezone, growth (AC-04)",
+        "Weight changes persist and are immediately applied to subsequent match score calculations (AC-04)",
+        "Changing a dimension weight and re-running the same developer-project match pair produces a verifiably different composite score (AC-04)",
+        "System override controls are accessible only to admin role",
+        "Data pipeline monitoring view is present showing ETL status",
+        "Weight change audit log maintained to support governance (addresses RISK-06)"
+      ]
+    },
+    {
+      "task_id": "T-REV-01",
+      "title": "Code Review of All Implementation",
+      "owner_agent": "reviewer-agent",
+      "inputs": [
+        "artifacts/code_spec.json",
+        "artifacts/api-contracts.json",
+        "artifacts/architecture.json",
+        "artifacts/requirements.json",
+        "src/api/routers/developers.py",
+        "src/api/routers/projects.py",
+        "src/api/routers/matches.py",
+        "src/api/routers/risk.py",
+        "src/api/routers/enrich.py",
+        "src/api/routers/explain.py",
+        "src/api/routers/gdpr.py",
+        "src/api/routers/suggestions.py",
+        "src/matching/engine.py",
+        "src/matching/composite_scorer.py",
+        "src/risk/bench_risk.py",
+        "src/risk/burnout_detector.py",
+        "src/ai/claude_client.py",
+        "src/gdpr/pii_deletion.py",
+        "src/auth/middleware.py",
+        "src/etl/pipeline.py"
+      ],
+      "outputs": [
+        "artifacts/review_report.json"
+      ],
+      "depends_on": [
+        "T-DEV-01",
+        "T-DEV-02",
+        "T-DEV-03",
+        "T-DEV-04",
+        "T-DEV-05",
+        "T-DEV-06",
+        "T-DEV-07",
+        "T-DEV-08",
+        "T-DEV-09",
+        "T-DEV-10",
+        "T-DEV-11",
+        "T-DEV-12"
+      ],
+      "done_criteria": [
+        "artifacts/review_report.json validates against schemas/review_report.schema.json",
+        "Verdict is one of: approved, approved_with_comments, rejected",
+        "All acceptance criteria AC-01 through AC-13 reviewed for correct implementation",
+        "Blocking defects clearly separated from non-blocking comments",
+        "Multi-dimensional scoring verified present in every match computation; skill-only paths flagged as blocking (constraint violation)",
+        "GDPR compliance reviewed: PII encryption, consent tracking, and deletion workflow correctness",
+        "Authentication enforcement verified on all endpoints; any unauthenticated PII access path flagged as blocking",
+        "Claude API integration reviewed for correct fallback behavior and absence of alternative LLM usage"
+      ]
+    },
+    {
+      "task_id": "T-QA-01",
+      "title": "Unit and Integration Test Suite",
+      "owner_agent": "qa-agent",
+      "inputs": [
+        "artifacts/code_spec.json",
+        "artifacts/api-contracts.json",
+        "artifacts/requirements.json",
+        "artifacts/review_report.json"
+      ],
+      "outputs": [
+        "artifacts/test_plan.json",
+        "tests/unit/test_matching_engine.py",
+        "tests/unit/test_composite_scorer.py",
+        "tests/unit/test_bench_risk.py",
+        "tests/unit/test_burnout_detector.py",
+        "tests/unit/test_profile_enricher.py",
+        "tests/integration/test_developer_api.py",
+        "tests/integration/test_project_api.py",
+        "tests/integration/test_match_api.py",
+        "tests/integration/test_admin_weight_config.py",
+        "tests/integration/test_risk_api.py",
+        "tests/fixtures/profile_enrichment_fixtures.json"
+      ],
+      "depends_on": [
+        "T-REV-01"
+      ],
+      "done_criteria": [
+        "artifacts/test_plan.json validates against schemas/test_plan.schema.json",
+        "Every acceptance criterion AC-01 through AC-13 traced to at least one test case in test_plan.json",
+        "Unit test covers burnout trigger: allocated hours exceed availability_hours (AC-08)",
+        "Unit test covers burnout trigger: best-matched project motivation_score below 0.3 (AC-08)",
+        "Integration test verifies that updating a dimension weight and re-running the same match pair produces a different composite score (AC-04)",
+        "Integration test verifies profile enrichment field extraction accuracy ≥ 80% against curated fixtures (AC-06)",
+        "Integration test verifies bench_risk_score ≥ 0.7 when project end date is within 2 weeks (AC-07)",
+        "test_plan.json summary.failed == 0"
+      ]
+    },
+    {
+      "task_id": "T-QA-02",
+      "title": "Load Testing — Match Endpoint at 1,000 Concurrent Users",
+      "owner_agent": "qa-agent",
+      "inputs": [
+        "artifacts/test_plan.json",
+        "artifacts/code_spec.json",
+        "artifacts/requirements.json"
+      ],
+      "outputs": [
+        "tests/load/load_test_match_endpoint.py",
+        "tests/load/load_test_report.json"
+      ],
+      "depends_on": [
+        "T-QA-01"
+      ],
+      "done_criteria": [
+        "Load test script simulates 1,000 concurrent match requests against POST /matches/{developer_id}/{project_id} (AC-11)",
+        "Load test achieves ≥ 99% HTTP 200 responses (AC-11)",
+        "p95 response latency ≤ 500ms measured and recorded in load_test_report.json (AC-11, AC-03)",
+        "Load test script is included in the test suite and fully automated (re-runnable without manual setup)",
+        "Test covers at least 10,000 unique developer profiles to validate scale constraint"
+      ]
+    },
+    {
+      "task_id": "T-QA-03",
+      "title": "GDPR and Security Testing",
+      "owner_agent": "qa-agent",
+      "inputs": [
+        "artifacts/test_plan.json",
+        "artifacts/code_spec.json",
+        "artifacts/requirements.json"
+      ],
+      "outputs": [
+        "tests/security/test_gdpr_deletion.py",
+        "tests/security/test_authentication.py",
+        "tests/security/test_pii_encryption.py"
+      ],
+      "depends_on": [
+        "T-QA-01"
+      ],
+      "done_criteria": [
+        "Automated test confirms DELETE /developers/{id} removes all PII from relational storage (AC-12)",
+        "Automated test confirms developer vector embedding is absent from vector store after deletion (AC-12)",
+        "Automated test confirms GET /developers/{id} returns HTTP 404 after deletion (AC-12)",
+        "Automated test verifies all API endpoints return HTTP 401 for unauthenticated requests",
+        "Automated test verifies PII fields are stored encrypted at rest and not in plaintext"
+      ]
+    },
+    {
+      "task_id": "T-QA-04",
+      "title": "User Acceptance Testing — Rejection Rate Validation",
+      "owner_agent": "qa-agent",
+      "inputs": [
+        "artifacts/test_plan.json",
+        "artifacts/requirements.json"
+      ],
+      "outputs": [
+        "tests/uat/uat_test_plan.json",
+        "tests/uat/uat_fixture_data.json",
+        "tests/uat/uat_feedback_collector.py"
+      ],
+      "depends_on": [
+        "T-QA-01"
+      ],
+      "done_criteria": [
+        "UAT fixture dataset contains at least 20 developer-project pairs with fully populated profiles (AC-13)",
+        "UAT session design includes explicit accept/reject feedback mechanism per recommendation (AC-13)",
+        "Measurement method for rejection rate is defined and documented (explicit thumbs-down UI action per requirements)",
+        "Recommendation rejection rate target of < 50% is testable and documented as the pass criterion (AC-13)",
+        "UAT results traceable back to AC-13 in test_plan.json"
+      ]
+    },
+    {
+      "task_id": "T-DEVOPS-01",
+      "title": "CI/CD Pipeline Setup and Application Deployment",
+      "owner_agent": "devops-agent",
+      "inputs": [
+        "artifacts/review_report.json",
+        "artifacts/test_plan.json",
+        "artifacts/architecture.json",
+        "tests/load/load_test_report.json"
+      ],
+      "outputs": [
+        "artifacts/release_report.json"
+      ],
+      "depends_on": [
+        "T-REV-01",
+        "T-QA-01",
+        "T-QA-02",
+        "T-QA-03"
+      ],
+      "done_criteria": [
+        "artifacts/release_report.json validates against schemas/release_report.schema.json",
+        "Stage gate confirmed: review_report.json verdict ∈ {approved, approved_with_comments}",
+        "Stage gate confirmed: test_plan.json summary.failed == 0",
+        "Application deployed to target environment and passes health checks",
+        "Rollback handle recorded in release_report.json",
+        "No secrets present in deployment logs or artifact files",
+        "Relational DB and vector store provisioned and reachable from deployed application",
+        "All required environment variables configured: Claude API key, DB connection strings, encryption keys"
+      ]
+    }
+  ]
+}

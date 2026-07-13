@@ -1,0 +1,106 @@
+{
+  "spec_version": "v1",
+  "workflow_id": "518df25b-ec93-4aa8-ad24-0607ca12e281",
+  "components": [
+    {
+      "id": "comp-ui",
+      "name": "Game UI (index.html)",
+      "type": "service",
+      "responsibilities": [
+        "Render the 3x3 tic-tac-toe board as a grid of clickable cells",
+        "Display current player indicator and game status message",
+        "Provide a Reset button to restart the game",
+        "Link CSS and JS resources"
+      ],
+      "interfaces": [
+        {
+          "name": "DOM Events (click)",
+          "type": "sdk",
+          "ref": "artifacts/api-contracts.json#/components/schemas/CellClickEvent"
+        }
+      ],
+      "depends_on": ["comp-logic", "comp-style"]
+    },
+    {
+      "id": "comp-logic",
+      "name": "Game Logic (game.js)",
+      "type": "library",
+      "responsibilities": [
+        "Maintain board state as an array of 9 cells (null | 'X' | 'O')",
+        "Track current player and game-over flag",
+        "Handle cell click: validate move, update state, check win/draw",
+        "Detect winning combinations across all 8 lines",
+        "Detect draw when board is full with no winner",
+        "Update DOM to reflect game state after each move",
+        "Highlight winning cells via CSS class",
+        "Reset board and DOM to initial state on button click"
+      ],
+      "interfaces": [
+        {
+          "name": "handleCellClick(index)",
+          "type": "sdk"
+        },
+        {
+          "name": "resetGame()",
+          "type": "sdk"
+        }
+      ],
+      "depends_on": []
+    },
+    {
+      "id": "comp-style",
+      "name": "Stylesheet (style.css)",
+      "type": "library",
+      "responsibilities": [
+        "Style the board as a centered 3x3 CSS grid",
+        "Style individual cells with borders and hover effects",
+        "Provide .winner class to highlight winning cells",
+        "Style status and player indicator text for readability"
+      ],
+      "interfaces": [
+        {
+          "name": "CSS classes",
+          "type": "sdk"
+        }
+      ],
+      "depends_on": []
+    }
+  ],
+  "runtime": {
+    "language": "JavaScript (ES6)",
+    "runtime_version": "Browser (Chrome 120+, Firefox 121+, Safari 17+)",
+    "framework": "None — vanilla HTML/CSS/JS",
+    "build_command": "none",
+    "start_command": "open projects/tic-tac-toe/index.html"
+  },
+  "persistence": {
+    "type": "none"
+  },
+  "failure_modes": [
+    {
+      "scenario": "Win detection misses diagonal or column",
+      "mitigation": "Enumerate all 8 winning lines explicitly in a constant array; unit test each line"
+    },
+    {
+      "scenario": "Click accepted after game ends",
+      "mitigation": "Check gameOver flag at the top of handleCellClick and return early"
+    },
+    {
+      "scenario": "Reset leaves stale DOM state (highlights, text)",
+      "mitigation": "resetGame() iterates all cells and removes all classes; resets status text and currentPlayer"
+    },
+    {
+      "scenario": "Browser renders broken layout on narrow viewport",
+      "mitigation": "Use CSS Grid with fixed cell size and viewport-relative max-width; tested at 320px minimum"
+    }
+  ],
+  "adrs": [
+    {
+      "id": "ADR-001",
+      "title": "Use vanilla HTML/CSS/JS with no build tooling",
+      "ref": "artifacts/adr/ADR-001.json"
+    }
+  ],
+  "api_contracts_ref": "artifacts/api-contracts.json",
+  "data_model_ref": "artifacts/data-model.json"
+}

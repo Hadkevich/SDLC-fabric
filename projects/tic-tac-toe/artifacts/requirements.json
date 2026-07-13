@@ -1,0 +1,61 @@
+{
+  "spec_version": "v1",
+  "id": "req-tictactoe-001",
+  "title": "Tic-Tac-Toe Web App (Local Two-Player)",
+  "problem_statement": "Two human players on a single machine need a browser-based tic-tac-toe game. The game must enforce rules, alternate turns, detect wins and draws, and allow replaying without refreshing the page.",
+  "scope": {
+    "in_scope": [
+      "3x3 tic-tac-toe board rendered in browser",
+      "Two-player local multiplayer (Player X and Player O sharing one screen)",
+      "Turn alternation enforced by game logic",
+      "Win detection for rows, columns, and diagonals",
+      "Draw detection when all cells are filled with no winner",
+      "Visual highlighting of the winning combination",
+      "Current player indicator displayed during play",
+      "Game status message (whose turn, who won, draw)",
+      "Reset / New Game button to restart without page reload",
+      "Static files only: index.html, style.css, game.js"
+    ],
+    "out_of_scope": [
+      "AI opponent",
+      "Network multiplayer",
+      "Persistent score tracking across sessions",
+      "User authentication",
+      "Backend server",
+      "Mobile-native app",
+      "Accessibility beyond basic semantic HTML"
+    ]
+  },
+  "non_goals": [
+    "AI or computer opponent",
+    "Score persistence between browser sessions",
+    "Online or network multiplayer",
+    "Animations beyond simple CSS transitions",
+    "Any backend or database"
+  ],
+  "constraints": [
+    "Must run by opening index.html directly in a browser (file:// protocol) or via a trivial local server",
+    "Pure HTML5, CSS3, and vanilla JavaScript — no build tools or frameworks required",
+    "All logic must be in a single JS file (game.js)",
+    "No external dependencies (no npm, no CDN libraries)",
+    "Must work in current versions of Chrome, Firefox, and Safari"
+  ],
+  "acceptance_criteria": [
+    "AC-01: On load, the board is empty and displays 'Player X's turn'",
+    "AC-02: Clicking an empty cell places the current player's mark (X or O)",
+    "AC-03: Clicking an already-filled cell has no effect",
+    "AC-04: Turns alternate correctly after each valid move",
+    "AC-05: When a player completes a row, column, or diagonal, a win message is shown and the winning cells are highlighted",
+    "AC-06: No further moves are accepted after a win",
+    "AC-07: When all 9 cells are filled with no winner, a draw message is shown",
+    "AC-08: The Reset button clears the board and restores initial state without a page reload",
+    "AC-09: The current player indicator updates after each move",
+    "AC-10: The app opens and functions correctly from index.html in a modern browser"
+  ],
+  "risks": [
+    "Win-detection logic may miss edge cases (column/diagonal checks)",
+    "Cell click handler may not guard against post-game clicks correctly",
+    "CSS layout may break on very small or very large viewports"
+  ],
+  "open_questions": []
+}

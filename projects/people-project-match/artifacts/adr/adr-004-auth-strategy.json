@@ -1,0 +1,71 @@
+{
+  "id": "ADR-004",
+  "title": "Authentication and Authorization Strategy",
+  "status": "accepted",
+  "context": "All API endpoints must be authenticated; unauthenticated access to developer PII is explicitly prohibited by system constraints. The platform defines three distinct roles with different access scopes: (1) developer — can view and manage their own profile, see their own match recommendations, risk scores, and growth suggestions, and submit accept/reject feedback; (2) manager — can view team-level developer profiles (scoped to their team), team risk alerts, and reallocation suggestions; (3) admin — has full platform access including dimension weight configuration, ETL pipeline management, system overrides, audit log access, and all developer profiles. The authentication mechanism must integrate with FastAPI's dependency injection model to enable per-route authorization guards, must support horizontal scaling of the API server without sticky sessions, and must be implementable without an external identity provider in Phase 1 (internal user base only). Four authentication and authorization strategies were evaluated: JWT with symmetric HS256, JWT with asymmetric RS256, OAuth2 with an external identity provider, and session-based authentication.",
+  "options_considered": [
+    {
+      "name": "JWT with asymmetric RS256 signing (internal auth service)",
+      "pros": [
+        "Private signing key never leaves the auth-layer service; public key can be distributed to any service that needs to validate tokens without exposing the signing secret",
+        "Stateless token validation — any API server instance can validate a JWT using the public key without a database call, enabling true horizontal scaling",
+        "Key rotation is graceful: the auth service issues tokens with a new key pair while continuing to accept tokens signed with the previous key pair for the remaining access token TTL window",
+        "RS256 is an industry standard for service-issued JWTs and is well-supported by Python libraries (PyJWT, python-jose)",
+        "Role claim embedded in the JWT payload enables in-process RBAC enforcement without an additional database lookup per request",
+        "Short access token TTL (15 minutes) limits the blast radius of a stolen token",
+        "Refresh token rotation (opaque token stored in DB, 7-day TTL, rotated on each use) enables session continuity with revocation capability",
+        "JWT sub claim (developer UUID) enables row-level security: API routes can compare the claim to the requested resource ID to enforce developer-can-only-read-own-data policy"
+      ],
+      "cons": [
+        "RSA key pair management adds operational complexity compared to a single shared secret (HS256)",
+        "RSA signature verification is marginally slower than HMAC-SHA256 (microseconds, not material at request rates under consideration)",
+        "Refresh token revocation requires a blocklist table lookup in the relational store on each refresh; this is a database read but not on every request"
+      ]
+    },
+    {
+      "name": "JWT with symmetric HS256 signing",
+      "pros": [
+        "Simpler implementation — single shared secret, no key pair management",
+        "Faster signature verification (HMAC vs RSA)"
+      ],
+      "cons": [
+        "The shared secret must be distributed to every service or process that validates tokens; compromise of the secret anywhere allows token forgery",
+        "Key rotation invalidates all in-flight tokens simultaneously, requiring a coordinated deployment or a grace-period overlap mechanism that is harder to implement with a single symmetric key",
+        "Less secure for a multi-service architecture; RS256 is the recommended approach for production systems with multiple validation points"
+      ]
+    },
+    {
+      "name": "OAuth2 with external identity provider (e.g., Auth0, Keycloak, Azure AD)",
+      "pros": [
+        "Enterprise SSO integration out of the box; developers can use existing corporate credentials",
+        "Delegated authentication; MFA, password policy, and session management handled by the IdP",
+        "Industry-standard OAuth2 flows (authorization code, client credentials) are well-documented",
+        "Role and group management in the IdP; no custom user table required"
+      ],
+      "cons": [
+        "External SaaS IdP (Auth0, Azure AD) introduces an additional runtime dependency and cost; an IdP outage can prevent all logins even if the platform itself is healthy",
+        "Self-hosted Keycloak requires significant operational overhead (JVM, PostgreSQL backend, upgrade path)",
+        "Over-engineered for Phase 1 with an internal user base of known size; OAuth2 flows add round-trips and frontend complexity",
+        "Data residency considerations: external IdP stores user credentials and session data outside the operator's control, potentially conflicting with GDPR requirements",
+        "Integration complexity: federated JWT validation, JWKS endpoint configuration, and scope mapping add development time"
+      ]
+    },
+    {
+      "name": "Session-based authentication (server-side sessions)",
+      "pros": [
+        "Immediate session revocation by deleting the session record",
+        "Simple browser cookie flow familiar to web developers",
+        "No token expiry confusion for end users"
+      ],
+      "cons": [
+        "Stateful: every request requires a session store lookup (Redis or database), adding latency and a dependency on session store availability",
+        "Does not scale horizontally without either sticky sessions (violates load balancer purity) or a shared session store (Redis), adding infrastructure complexity",
+        "Incompatible with the SPA + REST API architecture (React frontend calling the FastAPI backend with Bearer tokens in Authorization headers)",
+        "CSRF protection must be implemented explicitly for cookie-based auth in SPA contexts"
+      ]
+    }
+  ],
+  "decision": "Adopt JWT with asymmetric RS256 signing, issued and managed by the internal auth-layer service (FastAPI component). The auth layer issues access tokens (RS256 JWT, 15-minute TTL) and refresh tokens (opaque UUID, stored in the relational store, 7-day TTL, rotated on each use). RBAC is enforced via a 'role' claim in the JWT payload with values: 'developer', 'manager', or 'admin'. FastAPI dependency injection provides a reusable route guard (get_current_user) that validates the JWT signature using the public key, checks token expiry, extracts the role and sub (developer UUID) claims, and returns the authenticated principal to each route handler. Role-based route guards are defined as FastAPI dependencies: require_developer_role, require_manager_role, require_admin_role. Developer role enforcement additionally includes row-level check: a developer principal may only access resources where the resource's developer_id matches the JWT sub claim. Manager role scoping: managers may access developer profiles and risk scores for developers assigned to their team (team membership stored in the relational store and checked in the route handler). Admin role: unrestricted access to all resources plus exclusive access to dimension weight configuration, ETL pipeline controls, and audit logs. Compromised refresh tokens are revocable via a token_blocklist table in the relational store (checked on each token refresh request only). RS256 key pairs are stored as environment variables or in a secrets manager; private keys are never committed to source code or artifact files. Key rotation procedure: generate new RSA key pair, add new public key to the JWKS set served by GET /auth/jwks, begin issuing new tokens with new private key, continue validating tokens signed by old public key for 30 minutes (2x access token TTL), then retire the old key pair.",
+  "consequences": "Positive: Stateless JWT validation means every API server instance can independently authorize requests using the cached public key, enabling true horizontal scaling without a shared session store dependency. Short 15-minute access token TTL limits exposure of stolen tokens. RS256 ensures the signing key is never distributed beyond the auth-layer service, reducing compromise blast radius. Role claims embedded in the JWT allow in-process RBAC decisions with no additional database lookups on the hot path, protecting the 500ms latency SLA. Row-level enforcement (developer can only read own data) prevents horizontal privilege escalation without schema changes — it is enforced in the route handler logic using the JWT sub claim. The refresh token blocklist enables revocation of long-lived sessions in the event of a security incident, with the cost of a single database lookup per token refresh (not per request). Developer PII endpoints are protected at two levels: (a) JWT signature validation rejects unauthenticated requests with HTTP 401; (b) role and row-level checks reject unauthorized access with HTTP 403, satisfying the system constraint that unauthenticated access to developer PII is not permitted. Negative: RS256 key pair management requires an operational runbook for key rotation; failure to rotate on schedule increases exposure duration of a compromised key. Refresh token rotation (opaque token in DB) means the auth layer has a stateful component; the relational store must be available for token refresh operations (though not for access token validation). The token blocklist table requires periodic cleanup of expired entries to prevent unbounded growth. Manager role scoping (team membership) requires a team membership lookup on manager-role requests to developer profile endpoints; this is a database read that must be performant. Role assignments for newly onboarded users must be provisioned via an admin operation (POST /auth/users or similar); there is no self-service role assignment, which is intentional from a security standpoint.",
+  "created_at": "2026-06-26T00:00:00Z"
+}
